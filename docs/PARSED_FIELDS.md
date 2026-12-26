@@ -49,10 +49,12 @@ the field simply comes back `None` and the rule downstream quietly stops firing.
 | `togglesnipe` / `togglekakerasnipe` | `$settings` | Whether someone else can take our wish or kakera button, and on what delay — a timing input the reactor currently has no idea about. |
 | `hideinfodisable` | `$ov` | Emoji marker on disabled characters — would let a roll be recognised as disable-listed. |
 
-**Shape:** one function that compares the stored `$settings`/`$ov` against what
-the macro needs, and a readiness row on the Mudae hub (and/or a warning at
-connect). Cheap, uses only sheets we already fetch, and turns a class of silent
-failure into a visible one.
+**Built** (`macro/preflight.py`): `setfooter`, `togglekakerarolls`, `wishdm`,
+`rollsleft` and `toggleletters` are compared with what the account's preset
+switches on. A setting that stops an enabled rule is *to fix*; one that merely
+differs is *worth knowing*, and an alt only ever gets the latter. Shown on
+Mudae › checks, as a box on Run, and once in the feed per connect. It reads
+stored sheets and never sends a command. The other rows are not checked yet.
 
 ---
 

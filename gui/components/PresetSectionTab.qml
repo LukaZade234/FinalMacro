@@ -21,6 +21,8 @@ Button {
 
     property bool tabActive: false
     property bool stretch: true
+    // A small red number after the label; 0 hides it.
+    property int count: 0
 
     Layout.fillWidth: stretch
     height: 34
@@ -51,7 +53,10 @@ Button {
     }
 
     contentItem: Text {
-        text: tab.text
+        textFormat: tab.count > 0 ? Text.StyledText : Text.PlainText
+        text: tab.count > 0
+            ? tab.text + " <font color=\"" + Theme.bad + "\"><b>" + tab.count + "</b></font>"
+            : tab.text
         color: tab.tabActive ? Theme.fg : (tab.hovered ? Theme.dim : Theme.mute)
         font.family: Theme.fontFamily
         font.pixelSize: Theme.sizeSmall

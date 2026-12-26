@@ -76,11 +76,15 @@ ColumnLayout {
         return parts.join("<br>")
     }
 
+    function jumpToBottom() {
+        var maxY = Math.max(0, logText.contentHeight - logScroll.height + logText.topPadding + logText.bottomPadding)
+        logScroll.contentItem.contentY = maxY
+    }
+
     function scrollToBottom() {
-        Qt.callLater(function() {
-            var maxY = Math.max(0, logText.contentHeight - logScroll.height + logText.topPadding + logText.bottomPadding)
-            logScroll.contentItem.contentY = maxY
-        })
+        // Now, so the reset to the top is never drawn, and again after layout.
+        jumpToBottom()
+        Qt.callLater(jumpToBottom)
     }
 
     onEntriesChanged: {

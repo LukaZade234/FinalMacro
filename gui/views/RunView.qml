@@ -7,6 +7,9 @@ import "../clock.js" as Clock
 
 Item {
     id: runRoot
+
+    // Mudae › checks, from the settings warning box.
+    signal openChecks()
     clip: true
 
     Rectangle {
@@ -263,6 +266,11 @@ Item {
             claimTone: runRoot.claimTone()
             powerTone: runRoot.powerTone()
             dkTone: runRoot.dkTone()
+        }
+
+        PreflightNotice {
+            Layout.fillWidth: true
+            onOpened: runRoot.openChecks()
         }
 
         Perk8PowerSaveStatus {

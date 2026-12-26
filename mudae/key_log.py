@@ -29,6 +29,10 @@ _ROLL_LIKE_KINDS = frozenset(
     }
 )
 
+# A message is logged twice only within moments (the live feed, then the roll
+# cycle), so its first copy is among the newest rows.
+_DUPLICATE_LOOKBACK = 500
+
 KEY_TYPES = ("bronze", "silver", "gold", "chaos", "omega")
 
 KEY_TYPE_LABELS: dict[str, str] = {
@@ -182,7 +186,7 @@ def _logged_types_for_message(message_id: int | None) -> set[str]:
         return set()
     return {
         normalize_key_type(entry)
-        for entry in _events
+        for entry in _events[-_DUPLICATE_LOOKBACK:]
         if entry.get("message_id") == message_id
     }
 

@@ -124,3 +124,33 @@ def test_reload_skips_unflushed_local_events(tmp_path):
         encoding="utf-8",
     )
     assert [row["amount"] for row in event_log.events("kakera")] == [1]
+
+
+def test_a_reload_that_cannot_read_the_file_keeps_the_history(tmp_path, monkeypatch):
+    path = tmp_path / "events.jsonl"
+    path.write_text("".join(json.dumps({"kind": "key", "amount": i}) + "\n" for i in range(3)))
+    event_log.load_from_data_dir(tmp_path)
+    path.write_text(path.read_text() + json.dumps({"kind": "key", "amount": 3}) + "\n")
+    real = Path.open
+
+    def unreadable(self, *args, **kw):
+        if self == path and not args:
+            raise OSError("i/o error")
+        return real(self, *args, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "open", unreadable)
+        assert event_log.refresh_from_disk() is False
+        assert len(event_log._all) == 3
+    event_log.append("key", {"amount": 9})
+    event_log.flush()
+    amounts = [json.loads(line)["amount"] for line in path.read_text().splitlines()]
+    assert amounts == [0, 1, 2, 3, 9]
+
+
+def test_loaded_rows_share_repeated_strings(tmp_path):
+    row = {"kind": "key", "guild_name": "Some server", "amount": 1}
+    (tmp_path / "events.jsonl").write_text((json.dumps(row) + "\n") * 2)
+    event_log.load_from_data_dir(tmp_path)
+    a, b = event_log.events("key")
+    assert a == b == row and a["guild_name"] is b["guild_name"]

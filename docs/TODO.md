@@ -10,7 +10,7 @@ Follow **Unlock path** unless you specifically want a quick win or a single high
 
 The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$wl` are fetched, saved as presets, edited, copied as commands and sent back from **Advisor › Lists** — see the section of that name below, and only first-live-send checks remain.
 
-**Recommended next: the settings preflight check** ([`PARSED_FIELDS.md`](PARSED_FIELDS.md) §A). It is the cheapest real slice of **By importance #1**: compare the already-fetched `$settings` / `$ov` against what the parsers need (`setfooter`, `displaykeys`, `togglekakerarolls`, `wishdm`, `rollsleft`, …) and say so on the Mudae hub and at connect, so a display setting that blinds a parser stops failing silently. After it, the **kakera value model** (§B) is the next behavioural use of `$bonus`.
+**Settings preflight check: built 2026-12-26** ([`PARSED_FIELDS.md`](PARSED_FIELDS.md) §A, `macro/preflight.py`). Mudae › checks, a warning box on Run, and a feed line at connect. Not checked yet: `displaykeys`, `perstogglebutton`, the snipe delays and `hideinfodisable`. **Recommended next: the kakera value model** (§B), the next behavioural use of `$bonus`.
 
 **Full daily autonomy** — ~~automatic `$kl`~~ shipped (preset › Expert › Kakera loots: once a day with the start-of-day steps before any rolling, or every hour after each roll session; never in `$us` mode). Minigames already auto-play at start and reset and skip exhausted games, and `$p`/`$daily` run on their own; anything else still manual should be listed before it is built. The **auto sphere/kakera investor** is blocked on one hand-typed invest exchange (command syntax and reply). Phase D and achievements only matter if multi-account or a leaderboard is actually wanted.
 
@@ -115,8 +115,17 @@ Do not change per-server claim / kakera / roll rules until a slice *uses* the pa
      - ~~pass kakera and spheres automatically (session end / daily), and save the ledger totals~~: built 2026-11-05 (`macro/alt_passing.py`, `macro/alt_ledger.py`), confirmed live 2026-11-06. "Above reserve" passes at every batch end and after the alt's minigames.
      - ~~per-alt minigames at the reset~~: built 2026-11-06 (`macro/alt_daily.py`), confirmed live 2026-11-06. Once a day at the first session start, saved in the ledger, never re-checked that day. The once-a-day pass moved here (after the minigames).
   4. ~~**Force-divorce alt cycle,** in turn order, ending on the main, with a "held by alt" restart record.~~ Built 2026-11-06; two alt cycles seen live 2026-11-06 (13:05). An alt's own `$rt` for an extra cycle followed on 2026-11-06 (only when the main has no claim, and with 30 m or more before the alt's claim reset); not yet seen live. From 2026-11-06 the main divorces the target straight from the alt that claimed it (the prompt names the alt as owner); the alt `$give`s it back only when no slot is left. Not yet seen live.
-  5. **Alts that roll** (Shared and Independent), after the main's batch and one alt at a time, plus "20 sphere clicks then stop".
-  6. **Extras:**
+  5. **Alts that roll** (Shared and Independent), after the main's batch and one alt at a time.
+     - ~~first unclaimed~~: built 2026-12-26 (`macro/alt_rolls.py`): rolls until it claims, then `$give`s or keeps. Rolls seen live 2026-12-26, but the claims were misread (the alt's own `$wa` was paired with the marriage line) and never given; fixed the same day, along with an optional `$rt` for one more claim. Neither seen live yet.
+     - follow a preset on its own rolls (logged as not built until then)
+     - kakera and sphere buttons on its own rolls, plus "20 sphere clicks then stop"
+  6. **Alts on a par with the main** (noted 2026-12-26, deliberately not fixed yet). The alt code is young; everything the main does to stay correct over a long run should eventually hold for each alt too:
+     - **Settings changes:** a preset edit (roll command, delays, own preset) reaches a connected alt at once; today its config is fixed when it connects. Enabling an alt mid-run connects it. (Rule edits on the Alts page already apply at once.)
+     - **Reconnects:** an alt whose gateway drops mid-hour is noticed and reconnected (`AltSession.connected` is only set on connect), and one that failed to connect is retried without notification mode and without making the main wait.
+     - **Retries:** lost roll embeds, late replies and Mudae outages handled as the main's engine does (`_ROLL_EMBED_TIMEOUTS_SEC`, `find_recent_roll`, `MaintenanceWatch`).
+     - **Rolling:** an alt rolls its own pool even when the main starts the hour with none, and its own rolls get the kakera and sphere rules the main's do.
+     - **Never in the main's way:** an alt that keeps failing can hold the main up about 30 s an hour today.
+  7. **Extras:**
      - wishlist overflow
      - complementary `$dl`
      - snipe guard
@@ -177,6 +186,11 @@ live run.
 - **GUI polish** — leftover layout/copy/empty-page work.
 
 ---
+
+## Kakera decisions (planned 2026-12-26, postponed)
+
+- **Learned kakera cutoff.** Decide paid kakera clicks the way perk 9 decides spheres: each colour's average payout, learned from this account's own log, against what the power is worth to the colours still to come today. Today every allowed colour is clicked as it appears, so light and chaos drain the bar before red and rainbow show up. October and November 2026, main account: rainbow paid 262k on average (26 clicked, 166 skipped for power), red 143k (164 / 929), chaos 62k (914 / 6,132), light 57k (1,191 / 8,645; light's figure is the total after it breaks down). Replaying those sessions with paid clicks on red and rainbow only gave roughly 85-95% more kakera from those four colours, at a flat 15% a click and without the perk-8 discount or budget. The real version has to count both, and chaos's extras (rolls, spheres, power discounts), which these averages leave out. Fitted values must come from the log and keep updating. Postponed: complex, and the force-divorce farm earns far more.
+- **Power reserve assumes a chaos key.** `_filter_perk8_power_reserve` (`macro/rule_eval.py`) prices every click as if the character had one, so a roll without a key looks half as expensive as it is. It rarely matters on an account whose characters nearly all have chaos keys; it does for smaller setups. Use the roll's own `_has_chaos_key(fields)`.
 
 ## Later (not blocking)
 
@@ -281,6 +295,7 @@ Full section-by-section build notes: [`docs/archive/mudae-tools-dev-guide.md`](a
 
 ### Skip entirely
 
+- **Smarter timing for the final-hour claim** (decided 2026-12-26) — that claim only stops the slot going to waste. Claiming mid-batch for a slightly better character risks not having the slot when a wish turns up, which is worth far more. It stays: best of the last 45 s, at the end of the batch.
 - **YOGRTBot live solver** — a different product and ToS surface; we already parse and click the 5×5 directly.
 - **klcalc** — unlisted from Colblitz's own index. Ignore.
 - **Heatmaps / click-history / harvest explainer** — web-solver chrome; our log line is enough.

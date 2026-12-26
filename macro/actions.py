@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from macro.maintenance import MaintenanceWatch
+from mudae.account_context import username_matches_own
 from mudae.parsers.classify import snapshot_is_kakera_claim, snapshot_text
 from mudae.parsers.reaction_power import is_kakera_react_denied
 from mudae.types import MessageKind, MudaeMessageSnapshot, ParseResult
@@ -193,6 +194,10 @@ def is_ohu8_parse_result(parsed: ParseResult) -> bool:
     return is_ohu8_response(content)
 
 
+_CLAIM_REPLY_KINDS = frozenset(
+    {MessageKind.CLAIM, MessageKind.MARRIAGE, MessageKind.CLAIM_INTERVAL}
+)
+
 # Cap on buffered Mudae messages. The queue is only consumed while the macro
 # waits for replies; while idle/sleeping every channel message would otherwise
 # accumulate without bound. Old entries are dropped first (stale messages are
@@ -221,6 +226,7 @@ class DiscordActions:
         self._coordinator: Any = None
         self._lane_account: str = ""
         self._own_names: Callable[[], list[str]] = lambda: []
+        self._own_ids: Callable[[], list[int]] = lambda: []
         # Held while this account has a y/n question from Mudae open
         # ($forcedivorce, $kl, a starwish trade, a transfer). A bare "y"
         # answers whatever is open, so two open at once could confirm the
@@ -237,7 +243,40 @@ class DiscordActions:
         """Send through ``coordinator``'s lane as ``account_id`` (or detach with None)."""
         self._coordinator = coordinator
         self._lane_account = str(account_id or "")
-        self._own_names = own_names or (lambda: [])
+        if own_names is not None:
+            self._own_names = own_names
+
+    def set_identity(
+        self,
+        own_names: Callable[[], list[str]],
+        own_ids: Callable[[], list[int]] | None = None,
+    ) -> None:
+        """Whose account this is, so a reply about somebody else is not taken as ours."""
+        self._own_names = own_names
+        if own_ids is not None:
+            self._own_ids = own_ids
+
+    def is_own_reply(self, snapshot: MudaeMessageSnapshot, parsed: ParseResult) -> bool:
+        """False only when a claim / kakera reply names a different account.
+
+        Everyone in the channel (alts included) gets the same messages, and an
+        unread one waits in the queue. Anything that names nobody, or arrives
+        before our own name is known, still counts as ours.
+        """
+        fields = parsed.fields or {}
+        if parsed.kind == MessageKind.CLAIM_INTERVAL:
+            user_id, ids = fields.get("user_id"), self._own_ids()
+            return not user_id or not ids or int(user_id) in {int(i) for i in ids}
+        if parsed.kind in {MessageKind.CLAIM, MessageKind.MARRIAGE}:
+            name = fields.get("winner")
+        else:
+            name = normalize_kakera_outcome(snapshot, parsed).fields.get("claimed_by")
+        own = self._own_names()
+        return not name or not own or username_matches_own(str(name), own)
+
+    def drop_queued_claims(self) -> int:
+        """Forget claim messages already in the queue: they answer no click of ours yet."""
+        return len(self.collect_queued(lambda _s, p: p.kind in _CLAIM_REPLY_KINDS))
 
     @property
     def lane_account(self) -> str:
@@ -453,8 +492,7 @@ class DiscordActions:
         # without it here, that rejection was invisible to the waiter and the
         # call just burned the full timeout before reporting a plain "timeout".
         result = await self.wait_for(
-            lambda _s, p: p.kind
-            in {MessageKind.CLAIM, MessageKind.MARRIAGE, MessageKind.CLAIM_INTERVAL},
+            lambda s, p: p.kind in _CLAIM_REPLY_KINDS and self.is_own_reply(s, p),
             timeout=timeout,
         )
         return result[1] if result else None
@@ -477,7 +515,7 @@ class DiscordActions:
     ) -> ParseResult | None:
         """Wait for a successful kakera claim or an insufficient-power denial."""
         result = await self.wait_for(
-            is_kakera_outcome_message,
+            lambda s, p: is_kakera_outcome_message(s, p) and self.is_own_reply(s, p),
             timeout=timeout,
         )
         if result is None:

@@ -158,6 +158,9 @@ Item {
 
     Component {
         id: runPage
-        QuietRunPage { anchors.fill: parent }
+        QuietRunPage {
+            anchors.fill: parent
+            onOpenChecks: shell.navigate(5)
+        }
     }
 }

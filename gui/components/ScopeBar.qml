@@ -133,6 +133,15 @@ Rectangle {
             scope.scopeChanged()
     }
 
+    /* Another account on the same server, picked from the page body. */
+    function selectAccount(id) {
+        if (indexOfId(accounts, id) < 0 || id === accountId)
+            return
+        detach()
+        accountId = id
+        scope.scopeChanged()
+    }
+
     function detach() {
         followingRun = false
     }

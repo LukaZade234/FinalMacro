@@ -596,6 +596,13 @@ class PostRollHandler:
             return
 
         name = record.character_name or "?"
+        # A claim already in the queue was somebody's earlier one. Only before
+        # the first attempt: a retry must still see the first click's late reply.
+        drop = getattr(self._actions, "drop_queued_claims", None)
+        if drop is not None:
+            dropped = drop()
+            if asyncio.iscoroutine(dropped):
+                await dropped
         for attempt in range(1, _CLAIM_ATTEMPTS + 1):
             if attempt > 1:
                 pause = _CLAIM_RETRY_PAUSES_SEC[attempt - 2]

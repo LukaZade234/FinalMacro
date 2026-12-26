@@ -28,6 +28,9 @@ import "../emptyStates.js" as Empty
 Item {
     id: page
 
+    // Mudae › checks, from the settings warning box.
+    signal openChecks()
+
     RunModel { id: run }
     TargetModel { id: targets }
 
@@ -296,36 +299,15 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-                ListView {
+                FeedList {
                     id: feedView
                     anchors.fill: parent
-                    clip: true
-                    model: run.visibleFeed
+                    entries: run.visibleFeed
                     spacing: 3
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    // Newest lines are the ones worth reading, so the feed rests
-                    // at the bottom until the reader scrolls up to look back.
-                    property bool stickToBottom: true
-
-                    function updateStickToBottom() {
-                        if (!moving && !flicking)
-                            return
-                        var maxY = Math.max(0, contentHeight - height)
-                        stickToBottom = (contentY + height) >= (maxY - 24)
-                    }
-
-                    onMovingChanged: updateStickToBottom()
-                    onFlickingChanged: updateStickToBottom()
-                    onCountChanged: if (stickToBottom) Qt.callLater(positionViewAtEnd)
-                    // Once the log is full (400 lines) the count stops changing, but each
-                    // refresh is a new model that resets the view to the top (the oldest
-                    // lines), so follow the tail on every model change too.
-                    onModelChanged: if (stickToBottom) Qt.callLater(positionViewAtEnd)
-                    Component.onCompleted: Qt.callLater(positionViewAtEnd)
 
                     delegate: RowLayout {
-                        required property var modelData
+                        required property var model
+                        readonly property var modelData: model
                         width: feedView.width
                         spacing: 20
 
@@ -370,6 +352,11 @@ Item {
                 Layout.maximumWidth: 244
                 Layout.fillHeight: true
                 spacing: Theme.gap
+
+                PreflightNotice {
+                    Layout.fillWidth: true
+                    onOpened: page.openChecks()
+                }
 
                 // -- last claim ------------------------------------------------
                 QuietSection {

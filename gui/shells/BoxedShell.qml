@@ -281,6 +281,9 @@ Item {
 
     Component {
         id: boxedRunPage
-        BoxedRunPage { anchors.fill: parent }
+        BoxedRunPage {
+            anchors.fill: parent
+            onOpenChecks: shell.navigate(5)
+        }
     }
 }

@@ -155,6 +155,14 @@ NOTIFICATION_STAY_CONNECTED_SEC = 120.0
 MINIGAME_OVERLAP_POLL_SEC = 1.0
 
 
+def _is_unclaimed_roll(fields: dict[str, Any]) -> bool:
+    """A character nobody owns: no kakera or sphere buttons, no perk-6 spawn.
+
+    Checked against 4,289 unclaimed rolls in the session logs (2026-12-26).
+    """
+    return bool(fields.get("can_claim")) and not fields.get("claimed")
+
+
 @dataclass
 class _RollOutcome:
     """Result of a single roll performed by :meth:`RollCycleEngine._perform_roll`."""
@@ -2119,7 +2127,10 @@ class RollCycleEngine:
             us_roll=us_roll,
             stop_on_interrupt=stop_on_interrupt,
         )
-        if not outcome.ok:
+        if not outcome.ok or _is_unclaimed_roll(parsed.fields):
+            # Only an owned character can carry perk 6, so there is no spawn to
+            # wait for. On a new account that is most rolls, and the claim
+            # buttons of the first ones are already running out.
             return outcome
 
         spawn_outcome = await self._handle_perk6_spawn_followup(
@@ -2155,7 +2166,10 @@ class RollCycleEngine:
         log_prefix: str = "",
     ) -> _RollOutcome:
         """Run claim / kakera / sphere checks for one character embed."""
-        snapshot, parsed = await self._refresh_roll_snapshot(snapshot, parsed)
+        # The re-fetch only looks for late kakera / sphere buttons, which an
+        # unclaimed character never has.
+        if not _is_unclaimed_roll(parsed.fields):
+            snapshot, parsed = await self._refresh_roll_snapshot(snapshot, parsed)
         fields = dict(parsed.fields)
         name = fields.get("character_name") or "?"
         ka = fields.get("total_kakera")

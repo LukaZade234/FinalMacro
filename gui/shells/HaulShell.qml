@@ -59,6 +59,9 @@ Item {
 
     Component {
         id: haulRunPage
-        HaulRunPage { anchors.fill: parent }
+        HaulRunPage {
+            anchors.fill: parent
+            onOpenChecks: shell.navigate(5)
+        }
     }
 }

@@ -15,6 +15,17 @@ from gui.server_profiles import ChannelProfile, ServerProfile, ServerProfileStor
 from gui.targets import ResolvedRunTarget, TargetStore
 
 
+def preset_id_for(
+    account_id: str,
+    channel_id: str,
+    presets: PresetStore,
+    targets: TargetStore,
+) -> str:
+    """The preset one (account, channel) pair runs with."""
+    preset_id = targets.preset_for(account_id, channel_id, presets.active_preset_id)
+    return preset_id if preset_id in presets.presets else presets.default_preset_id
+
+
 def _resolve(
     account: AccountProfile,
     server: ServerProfile | None,
@@ -27,13 +38,7 @@ def _resolve(
     if not channel.channel_id.strip():
         return None
 
-    preset_id = targets.preset_for(
-        account.id,
-        channel.id,
-        presets.active_preset_id,
-    )
-    if preset_id not in presets.presets:
-        preset_id = presets.default_preset_id
+    preset_id = preset_id_for(account.id, channel.id, presets, targets)
     macro = presets.find_preset(preset_id) or presets.active_preset()
 
     server_name = server.name if server else "Server"

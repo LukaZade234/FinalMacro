@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -51,6 +52,9 @@ class DebouncedJsonLog:
         self._delay = delay_sec
         self._on_written = on_written
         self._lock = threading.Lock()
+        # Held for a whole flush: the timer and an explicit flush must not
+        # write at the same time (the same rows would be written twice).
+        self._io_lock = threading.Lock()
         self._timer: threading.Timer | None = None
         self._pending_path: Path | None = None
         atexit.register(self.flush)
@@ -77,6 +81,12 @@ class DebouncedJsonLog:
 
     def flush(self) -> None:
         """Write pending events now (no-op when nothing is dirty)."""
+        with self._io_lock:
+            written = self._flush_once()
+        if written and self._on_written is not None:
+            self._on_written()
+
+    def _flush_once(self) -> bool:
         with self._lock:
             if self._timer is not None:
                 self._timer.cancel()
@@ -84,7 +94,7 @@ class DebouncedJsonLog:
             path = self._pending_path
             self._pending_path = None
             if path is None:
-                return
+                return False
             events = list(self._get_events())
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -94,9 +104,8 @@ class DebouncedJsonLog:
         except OSError:
             # Target may be gone (e.g. temp dir from a finished test run);
             # the next mark_dirty will retry with the current path.
-            return
-        if self._on_written is not None:
-            self._on_written()
+            return False
+        return True
 
 
 class DebouncedJsonlLog:
@@ -120,6 +129,9 @@ class DebouncedJsonlLog:
         self._delay = delay_sec
         self._on_written = on_written
         self._lock = threading.Lock()
+        # Held for a whole flush: the timer and an explicit flush must not
+        # write at the same time (the same rows would be written twice).
+        self._io_lock = threading.Lock()
         self._timer: threading.Timer | None = None
         self._pending_path: Path | None = None
         self._synced_count = 0
@@ -164,6 +176,12 @@ class DebouncedJsonlLog:
             self._needs_rewrite = False
 
     def flush(self) -> None:
+        with self._io_lock:
+            written = self._flush_once()
+        if written and self._on_written is not None:
+            self._on_written()
+
+    def _flush_once(self) -> bool:
         with self._lock:
             if self._timer is not None:
                 self._timer.cancel()
@@ -174,7 +192,7 @@ class DebouncedJsonlLog:
             self._needs_rewrite = False
             start = self._synced_count
             if path is None:
-                return
+                return False
             events = list(self._get_events())
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -185,9 +203,13 @@ class DebouncedJsonlLog:
             with self._lock:
                 self._synced_count = len(events)
         except OSError:
-            return
-        if self._on_written is not None:
-            self._on_written()
+            # Still owed: the next flush tries again, as a rewrite if it was one.
+            with self._lock:
+                self._needs_rewrite = self._needs_rewrite or rewrite
+                if self._pending_path is None:
+                    self._pending_path = path
+            return False
+        return True
 
 
 def _write_jsonl(path: Path, events: list[dict[str, Any]]) -> None:
@@ -200,8 +222,13 @@ def _write_jsonl(path: Path, events: list[dict[str, Any]]) -> None:
 
 
 def _append_jsonl(path: Path, events: list[dict[str, Any]]) -> None:
-    with path.open("a", encoding="utf-8") as handle:
-        for entry in events:
-            handle.write(json.dumps(entry, separators=(",", ":"), default=str))
-            handle.write("\n")
-        handle.flush()
+    before = path.stat().st_size
+    try:
+        with path.open("a", encoding="utf-8") as handle:
+            for entry in events:
+                handle.write(json.dumps(entry, separators=(",", ":"), default=str))
+                handle.write("\n")
+    except OSError:
+        # Half an append (disk full) would come back as duplicates on the retry.
+        os.truncate(path, before)
+        raise

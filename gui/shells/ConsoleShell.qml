@@ -131,6 +131,9 @@ Item {
 
     Component {
         id: consoleRunPage
-        ConsoleRunPage { anchors.fill: parent }
+        ConsoleRunPage {
+            anchors.fill: parent
+            onOpenChecks: shell.navigate(5)
+        }
     }
 }

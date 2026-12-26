@@ -45,6 +45,7 @@ from macro.actions import is_kakera_outcome_message, normalize_kakera_outcome
 from macro.dk_manager import apply_dk_response, has_dk_available
 from macro.reaction_power import (
     can_afford_reaction,
+    display_reaction_power,
     kakera_base_cost_from_state,
     reaction_power_cost,
     refresh_reaction_power,
@@ -175,7 +176,8 @@ class AltKakera:
                 self._pool.ledger.add(session.account_id, "kakera_earned", amount)
             self._log(
                 f"Alts: {name} used $dk for {emoji} on the main's roll · power "
-                f"{before if before is not None else '?'}% → {state.power_percent:g}%"
+                f"{display_reaction_power(before) if before is not None else '?'}% → "
+                f"{display_reaction_power(state.power_percent)}%"
                 + (f" · +{amount:,} kakera" if amount else "")
                 + (f" · {state.dk_stock} $dk left" if state.dk_stock is not None else "")
             )

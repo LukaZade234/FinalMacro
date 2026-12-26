@@ -35,6 +35,7 @@ from macro.turns import ChannelCoordinator
 from mudae.parsers.ohu import parse_sphere_stock
 from mudae.parsers.transfers import KIND_KAKERA, KIND_SPHERES
 from mudae.types import MessageKind
+from mudae.macro_activity import enter_macro_activity
 
 # The alts connect together; one that hasn't answered by then is left out.
 CONNECT_TIMEOUT_SEC = 45.0
@@ -186,6 +187,10 @@ class AccountPool:
                 actions.feed(snapshot, parsed)
 
         session.monitor = self._make_monitor(spec.token, int(channel_id), on_parsed)
+        # Pair replies only with what this alt sends itself. Otherwise its own
+        # connection also sees the "$wa" it typed (and everyone else's) and
+        # hangs it on whatever Mudae says next.
+        enter_macro_activity(session.monitor)
         session.actions = self._make_actions(session.monitor)
         holder["actions"] = session.actions
         session.actions.set_lane(
@@ -208,6 +213,12 @@ class AccountPool:
             self._log(f"Alts: {name} could not connect ({exc})")
         if not ready:
             session.status = "offline"
+            # A gateway still coming up must not linger unseen, and the next
+            # try has to start clean.
+            try:
+                await session.monitor.stop_background()
+            except Exception:  # noqa: BLE001
+                pass
             return
         session.connected = True
         session.status = "watching"
@@ -255,8 +266,11 @@ class AccountPool:
         self._on_change()
 
     async def restore_for_notifications(self) -> None:
-        """The main reconnected for its session: bring the alts back."""
-        waiting = [s for s in self.sessions.values() if s.status == "standby"]
+        """The main reconnected for its session: bring the alts back,
+        including one that could not connect last time."""
+        waiting = [
+            s for s in self.sessions.values() if not s.connected and s.status in ("standby", "offline")
+        ]
         await asyncio.gather(*(self._connect(s) for s in waiting))
         self._sync_order()
         self._on_change()

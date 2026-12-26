@@ -15,16 +15,8 @@ def _at(hour: int, minute: int = 0) -> dt.datetime:
 def test_run_summary_sums_session_sphere_sp(monkeypatch):
     start = _at(1, 34)
     monkeypatch.setattr(
-        "mudae.kakera_log.get_kakera_events",
-        lambda: [],
-    )
-    monkeypatch.setattr(
-        "mudae.key_log.get_key_events",
-        lambda: [],
-    )
-    monkeypatch.setattr(
-        "mudae.sphere_log.get_sphere_events",
-        lambda: [
+        "mudae.event_log.events",
+        lambda kind: [] if kind != "sphere" else [
             {"amount": 30, "recorded_at": "2026-08-25T01:35:10+00:00"},
             {"amount": 246, "recorded_at": "2026-08-25T01:40:00+00:00"},
             {"amount": 1840, "recorded_at": "2026-08-25T02:10:00+00:00"},
@@ -37,9 +29,7 @@ def test_run_summary_sums_session_sphere_sp(monkeypatch):
 
 
 def test_run_summary_caps_perk8_used_at_daily_max(monkeypatch):
-    monkeypatch.setattr("mudae.kakera_log.get_kakera_events", lambda: [])
-    monkeypatch.setattr("mudae.key_log.get_key_events", lambda: [])
-    monkeypatch.setattr("mudae.sphere_log.get_sphere_events", lambda: [])
+    monkeypatch.setattr("mudae.event_log.events", lambda _kind: [])
     state = SimpleNamespace(
         activity_log=[],
         kakera_clicks_today=67,
@@ -55,9 +45,7 @@ def test_run_summary_caps_perk8_used_at_daily_max(monkeypatch):
 
 
 def test_run_summary_does_not_paint_40_when_mode_done_but_count_is_lower(monkeypatch):
-    monkeypatch.setattr("mudae.kakera_log.get_kakera_events", lambda: [])
-    monkeypatch.setattr("mudae.key_log.get_key_events", lambda: [])
-    monkeypatch.setattr("mudae.sphere_log.get_sphere_events", lambda: [])
+    monkeypatch.setattr("mudae.event_log.events", lambda _kind: [])
     state = SimpleNamespace(
         activity_log=[],
         kakera_clicks_today=8,
@@ -71,9 +59,7 @@ def test_run_summary_does_not_paint_40_when_mode_done_but_count_is_lower(monkeyp
 
 
 def test_run_summary_includes_power_save_when_enabled(monkeypatch):
-    monkeypatch.setattr("mudae.kakera_log.get_kakera_events", lambda: [])
-    monkeypatch.setattr("mudae.key_log.get_key_events", lambda: [])
-    monkeypatch.setattr("mudae.sphere_log.get_sphere_events", lambda: [])
+    monkeypatch.setattr("mudae.event_log.events", lambda _kind: [])
     from macro.config import KakeraReactionRules
     from macro.state import AccountState
 
@@ -96,3 +82,57 @@ def test_run_summary_includes_power_save_when_enabled(monkeypatch):
     summary = build_run_summary(state, session_started_at=None, kakera_rules=rules)
     assert summary["power_save"]["enabled"] is True
     assert summary["power_save"]["normal_clicks"] is True
+
+
+def _row(amount, stamp):
+    return {"amount": amount, "recorded_at": stamp.isoformat(), "date_key": stamp.strftime("%Y-%m-%d")}
+
+
+def test_totals_only_walk_back_to_the_session_then_add_new_rows(monkeypatch):
+    from gui import run_summary
+
+    monkeypatch.setattr(run_summary, "_totals", {})
+    start = _at(12)
+    rows = [_row(1, start - dt.timedelta(minutes=i)) for i in range(5000, 0, -1)]
+    rows += [_row(10, start), _row(20, start + dt.timedelta(minutes=1))]
+    monkeypatch.setattr("mudae.event_log.events", lambda _kind: rows)
+    read = []
+    real = run_summary._parse_iso
+    monkeypatch.setattr(run_summary, "_parse_iso", lambda v: read.append(v) or real(v))
+
+    assert run_summary._session_total("key", start) == 30
+    assert len(read) < 300  # not all 5,002
+    read.clear()
+    rows += [_row(5, start + dt.timedelta(minutes=2)), _row(7, start - dt.timedelta(minutes=9)), {"amount": 9}]
+    assert run_summary._session_total("key", start) == 35
+    assert len(read) == 3
+    rows[:] = [_row(4, start)]  # reloaded from disk
+    assert run_summary._session_total("key", start) == 4
+    assert run_summary._session_total("key", start + dt.timedelta(hours=1)) == 0  # new session
+    assert run_summary._session_total("key", None) == 0
+
+
+def test_day_total_counts_that_day_only(monkeypatch):
+    from gui import run_summary
+
+    monkeypatch.setattr(run_summary, "_totals", {})
+    rows = [_row(3, _at(1) - dt.timedelta(days=1)), _row(4, _at(1)), _row(5, _at(2))]
+    monkeypatch.setattr("mudae.event_log.events", lambda _kind: rows)
+    assert run_summary._day_total("kakera", "2026-08-25") == 9
+    assert run_summary._day_total("kakera", "2026-08-24") == 3
+
+
+def test_session_claims_outlive_the_activity_log_cap(monkeypatch):
+    from macro.activity_log import ActivityLog
+    from macro.state import AccountState
+
+    monkeypatch.setattr("mudae.event_log.events", lambda _kind: [])
+    state = AccountState()
+    log = ActivityLog(state)
+    log.write("Claimed Reze (me)")
+    for i in range(500):
+        log.write(f"Roll {i}: $wa")
+    summary = build_run_summary(state, _at(1))
+    assert summary["session"]["claims"] == 1 and summary["last_claim"]["character"] == "Reze"
+    log.clear()  # a new session
+    assert build_run_summary(state, _at(1))["session"]["claims"] == 0

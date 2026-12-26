@@ -31,6 +31,9 @@ the main has no claim of its own (the main's own slot comes first, and its
 rule the main keeps. The alt sends ``$rt`` when the target rolls; Mudae
 confirms with a tick on the command and nothing else, and without the tick
 the alt's ``$tu`` decides.
+
+**``$rt`` on the alt's own rolls** (Claims › "Spend $rt on one more") is a
+separate switch: see :meth:`AltClaims.own_rt_ready` and ``macro/alt_rolls.py``.
 """
 
 from __future__ import annotations
@@ -47,13 +50,16 @@ from macro.rt_manager import apply_rt_response
 from macro.post_roll import RollRecord, records_within_claim_timer, roll_total_kakera
 from macro.rule_eval import passes_character_claim
 from macro.turns import claim_key
-from mudae.types import MessageKind
+from mudae.types import MessageKind, ParseResult
 
 CLAIM_REPLY_TIMEOUT_SEC = 8.0
 RT_TICK_TIMEOUT_SEC = 8.0
 # Between the tick and the claim, as the main waits.
 RT_SETTLE_SEC = 1.0
 CLAIM_REACTION_EMOJI = "💖"
+# On its own rolls an alt's $rt is worth one claim whenever it is spent, so
+# only a claim reset about to land (which would waste it) holds it back.
+OWN_RT_MIN_MINUTES = 2
 
 
 def rank_for_alts(
@@ -162,7 +168,15 @@ class AltClaims:
         # Unknown is not "plenty": a reset bought just before the claim reset is wasted.
         return left is not None and int(left) >= RT_MIN_MINUTES_BEFORE_RESET
 
-    async def _use_rt(self, session: Any) -> bool:
+    def own_rt_ready(self, session: Any) -> bool:
+        """The alt's ``$rt`` may buy one more claim on its own rolls."""
+        state = session.state
+        if not session.spec.rules.claims.own_rt or state.rt_available is not True:
+            return False
+        left = remaining_minutes(getattr(state, "claim_reset_at", "") or "")
+        return left is None or int(left) >= OWN_RT_MIN_MINUTES
+
+    async def _use_rt(self, session: Any, why: str) -> bool:
         """The alt's ``$rt``; True once it has a claim again."""
         name = session.spec.name
         gap = getattr(self._pool, "own_gap", None)
@@ -188,7 +202,7 @@ class AltClaims:
             apply_rt_response(session.state, {"rt_used": True, "claim_available": True})
             await asyncio.sleep(self._rt_settle)
         session.state.rt_available = False
-        self._log(f"Alts: {name} used $rt for the force-divorce alt cycle")
+        self._log(f"Alts: {name} used $rt for {why}")
         return True
 
     # ---- force-divorce alt cycle ------------------------------------------
@@ -235,6 +249,20 @@ class AltClaims:
         if self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
+    # ---- the alt's own rolls (macro/alt_rolls.py) --------------------------
+
+    async def claim_own(self, account_id: str, record: RollRecord, *, give: bool) -> bool:
+        """``account_id`` claims a character it rolled itself.
+
+        ``give`` queues it for the batch-end ``$give``; otherwise the alt
+        keeps it. No other alt is offered the roll.
+        """
+        key = claim_key(record.message_id)
+        if self._pool.coordinator.assign(key, lambda acc: acc == account_id, alts_only=True) != account_id:
+            return False
+        reason = "first unclaimed on its own roll"
+        return await self._claim(account_id, record, reason, keep=not give, own=True) is not None
+
     # ---- one roll, one alt at a time --------------------------------------
 
     async def _claim_one(
@@ -255,16 +283,28 @@ class AltClaims:
             coordinator.pass_on(key, owner)
 
     async def _claim(
-        self, account_id: str, record: RollRecord, reason: str, *, farm: bool = False
+        self,
+        account_id: str,
+        record: RollRecord,
+        reason: str,
+        *,
+        farm: bool = False,
+        keep: bool = False,
+        own: bool = False,
     ) -> dict[str, Any] | None:
         session = self._pool.sessions[account_id]
         name = record.character_name or "?"
         names = {n.casefold() for n in session.names()}
-        previous, session.status = session.status, f"claiming {name} for the main"
+        previous, session.status = session.status, f"claiming {name}" + ("" if keep else " for the main")
         self._pool.notify()
         try:
             if farm and session.state.claim_available is not True:
-                if not self._rt_slot(session) or not await self._use_rt(session):
+                if not self._rt_slot(session) or not await self._use_rt(
+                    session, "the force-divorce alt cycle"
+                ):
+                    return None
+            if own and session.state.claim_available is not True:
+                if not self.own_rt_ready(session) or not await self._use_rt(session, name):
                     return None
             if not await self._send(session, record):
                 self._log(f"Alts: {session.spec.name} could not claim {name}")
@@ -284,10 +324,10 @@ class AltClaims:
                 ),
                 timeout=self._timeout,
             )
-            if found is None:
+            parsed = found[1] if found is not None else await self._owner_on_roll(session, record)
+            if parsed is None:
                 self._log(f"Alts: {session.spec.name} claimed {name} — no answer from Mudae")
                 return None
-            parsed = found[1]
             if parsed.kind == MessageKind.CLAIM_INTERVAL:
                 session.state.claim_available = False
                 self._log(f"Alts: {session.spec.name} has no claim after all")
@@ -307,13 +347,17 @@ class AltClaims:
                 if ledger is not None:
                     ledger.add(account_id, "fd_cycles", 1)
                     ledger.add(account_id, "kakera_earned", int(gained or 0))
-            else:
+            elif not keep:
                 self.pending.setdefault(account_id, []).append(name)
                 session.claimed_for_main = list(self.pending[account_id])
                 self._save_pending(account_id)
                 if ledger is not None:
                     ledger.add(account_id, "claims", 1)
-            self._log(f"Alts: {session.spec.name} claimed {name} for the main ({reason})")
+            self._log(
+                f"Alts: {session.spec.name} claimed {name}"
+                + ("" if keep else " for the main")
+                + f" ({reason})"
+            )
             return {
                 "account_id": account_id,
                 "name": session.spec.name,
@@ -323,6 +367,18 @@ class AltClaims:
         finally:
             session.status = previous
             self._pool.notify()
+
+    async def _owner_on_roll(self, session: Any, record: RollRecord) -> Any:
+        """No reply seen: the roll itself names its owner once it is claimed."""
+        from mudae.parsers.pipeline import parse_mudae_message
+
+        fresh = await session.actions.fetch_message_snapshot(record.message_id)
+        if fresh is None:
+            return None
+        fields = parse_mudae_message(fresh).fields
+        if not fields.get("claimed") or not fields.get("owner"):
+            return None
+        return ParseResult(MessageKind.MARRIAGE, "claimed", {"winner": fields["owner"]})
 
     async def _send(self, session: Any, record: RollRecord) -> bool:
         method = record.fields.get("claim_method")

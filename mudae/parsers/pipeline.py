@@ -17,7 +17,7 @@ from mudae.parsers.harem import parse_harem
 from mudae.parsers.kakeraloot import parse_kakeraloot
 from mudae.parsers.claim_interval import parse_claim_interval
 from mudae.parsers.kakera import parse_kakera_claim
-from mudae.parsers.claim import parse_claim
+from mudae.parsers.claim import is_marriage_claim, parse_claim
 from mudae.parsers.marriage import parse_marriage
 from mudae.parsers.settings import parse_settings
 from mudae.parsers.shop import parse_shop, parse_shop_snapshot
@@ -238,6 +238,12 @@ def parse_mudae_message(
     # a command no parser covers, and must never fall to the claim heuristics.
     if is_transfer_message(snapshot.content):
         return parse_transfer(snapshot.content)
+
+    # "X and Y are now married" answers a click, never a command. Paired with
+    # the alt's own ``$wa`` it became a plain command response, so the claim was
+    # never seen and the character never given to the main (2026-12-26).
+    if is_marriage_claim(content):
+        return parse_marriage(content)
 
     from mudae.parsers.classify import snapshot_is_kakera_claim, snapshot_text
 

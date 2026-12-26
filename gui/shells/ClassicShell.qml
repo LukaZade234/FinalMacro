@@ -85,6 +85,9 @@ Item {
 
     Component {
         id: runPage
-        RunView { anchors.fill: parent }
+        RunView {
+            anchors.fill: parent
+            onOpenChecks: shell.navigate(5)
+        }
     }
 }

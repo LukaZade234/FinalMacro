@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from macro.activity_log import ActivityLog, ActivityLogEntry
@@ -97,5 +99,41 @@ def test_session_log_embeds_minigame_board(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_session_log_dir_points_under_data() -> None:
-    assert session_log_dir().name == "session_logs"
-    assert session_log_dir().parent.name == "data"
+    # Tests run with the folder redirected (conftest), so ask a fresh import.
+    code = "from macro.session_log import session_log_dir as d; print(d().parent.name, d().name)"
+    root = Path(__file__).resolve().parent.parent
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+    assert out.stdout.split() == ["data", "session_logs"]
+
+
+def test_lines_are_on_disk_before_the_session_ends(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("macro.session_log._SESSION_DIR", tmp_path)
+    recorder = SessionLogRecorder()
+    recorder.start(mode="hourly", account="Main", preset="default", channel="c")
+    recorder.write(ActivityLogEntry(text="Roll 1: $wa"), ts="2026-07-07T01:00:00+00:00")
+    recorder.write(ActivityLogEntry(text="detail", severity="debug"), ts="2026-07-07T01:00:01+00:00")
+    # A crash here: nothing calls finish().
+    (live,) = tmp_path.iterdir()
+    text = live.read_text(encoding="utf-8")
+    assert "reason=running" in text
+    assert text.endswith("[01:00:00] Roll 1: $wa\n[01:00:01] [debug] detail\n")
+    path = recorder.finish("stopped")
+    assert path is not None and path.with_suffix(".log") == live  # the same file, completed
+    assert "reason=stopped" in live.read_text(encoding="utf-8")
+    assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_a_session_survives_an_unwritable_log_folder(tmp_path: Path, monkeypatch) -> None:
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    monkeypatch.setattr("macro.session_log._SESSION_DIR", blocked / "logs")
+    recorder = SessionLogRecorder()
+    recorder.start(mode="hourly", account="Main", preset="p", channel="c")
+    recorder.write(ActivityLogEntry(text="x"), ts="")
+    assert recorder.active
+
+
+def test_state_payload_leaves_the_activity_log_to_its_own_feed() -> None:
+    state = AccountState()
+    ActivityLog(state).write("line")
+    assert "activity_log" not in state.to_dict()

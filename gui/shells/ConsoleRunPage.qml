@@ -15,6 +15,9 @@ import "../emptyStates.js" as Empty
 Item {
     id: page
 
+    // Mudae › checks, from the settings warning box.
+    signal openChecks()
+
     // Run-status panels folded to their title line (session state, not persisted).
     property bool saverFolded: false
     property bool perk9Folded: false
@@ -303,33 +306,14 @@ Item {
                         font.pixelSize: Theme.sizeBody
                     }
 
-                ListView {
+                FeedList {
                     id: feed
                     anchors.fill: parent
-                    clip: true
-                    model: run.visibleFeed
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    property bool stickToBottom: true
-
-                    function updateStickToBottom() {
-                        if (!moving && !flicking)
-                            return
-                        var maxY = Math.max(0, contentHeight - height)
-                        stickToBottom = (contentY + height) >= (maxY - 24)
-                    }
-
-                    onMovingChanged: updateStickToBottom()
-                    onFlickingChanged: updateStickToBottom()
-                    onCountChanged: if (stickToBottom) Qt.callLater(positionViewAtEnd)
-                    // Once the log is full (400 lines) the count stops changing, but each
-                    // refresh is a new model that resets the view to the top (the oldest
-                    // lines), so follow the tail on every model change too.
-                    onModelChanged: if (stickToBottom) Qt.callLater(positionViewAtEnd)
-                    Component.onCompleted: Qt.callLater(positionViewAtEnd)
+                    entries: run.visibleFeed
 
                     delegate: Item {
-                        required property var modelData
+                        required property var model
+                        readonly property var modelData: model
 
                         readonly property color kindColor: run.colorFor(modelData.kind)
 
@@ -421,6 +405,11 @@ Item {
                     width: railFlick.width
                     height: Math.max(implicitHeight, railFlick.height)
                     spacing: 11
+
+                    PreflightNotice {
+                        Layout.fillWidth: true
+                        onOpened: page.openChecks()
+                    }
 
                     ConsoleAltsBlock {
                         Layout.fillWidth: true

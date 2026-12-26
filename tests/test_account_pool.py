@@ -354,3 +354,24 @@ def test_an_alts_commands_are_spaced_from_its_own_last_one(monkeypatch):
     first = asyncio.run(run())
     assert first == []
     assert slept and slept[-1] > ap.OWN_COMMAND_GAP_SEC - 0.5
+
+
+def test_an_alt_that_misses_one_reconnect_is_tried_again_the_next_hour():
+    async def go():
+        monitors = []
+
+        def make_monitor(token, channel_id, on_parsed):
+            monitors.append(FakeMonitor(token, channel_id, on_parsed))
+            return monitors[-1]
+
+        pool = AccountPool(ChannelCoordinator("main", []), make_monitor=make_monitor, make_actions=DiscordActions)
+        await pool.start([_spec("alt1")], 1)
+        up = []
+        for fail in (True, False):
+            await pool.release_for_notifications()
+            monitors[0].fail = fail
+            await pool.restore_for_notifications()
+            up.append(pool.coordinator.alts)
+        return up
+
+    assert asyncio.run(go()) == [[], ["alt1"]]

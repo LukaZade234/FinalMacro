@@ -616,13 +616,8 @@ class KakeraReactor:
         if count is None:
             self.log(f"kakera click timeout {character}")
             return
-        from mudae.parsers.classify import snapshot_is_kakera_claim
-
         qsize, missed = count(
-            lambda snapshot, parsed: (
-                is_kakera_outcome_message(snapshot, parsed)
-                or snapshot_is_kakera_claim(snapshot)
-            )
+            self._is_own_outcome
         )
         if missed:
             self.log(
@@ -652,12 +647,19 @@ class KakeraReactor:
         if asyncio.iscoroutine(result):
             await result
 
+    def _is_own_outcome(self, snapshot: Any, parsed: ParseResult) -> bool:
+        """A kakera reply that is not about another account (an alt's click, say)."""
+        if not is_kakera_outcome_message(snapshot, parsed):
+            return False
+        own = getattr(self.actions, "is_own_reply", None)
+        return own is None or bool(own(snapshot, parsed))
+
     def _kakera_outcome_queued(self) -> bool:
         count = getattr(self.actions, "count_queued_outcomes", None)
         if count is None:
             return False
         try:
-            _total, matches = count(is_kakera_outcome_message)
+            _total, matches = count(self._is_own_outcome)
         except Exception:
             return False
         return matches > 0
@@ -765,18 +767,18 @@ class KakeraReactor:
     async def _wait_for_kakera_outcome(self, *, timeout: float) -> ParseResult | None:
         collect = getattr(self.actions, "collect_queued", None)
         if collect is not None:
-            queued = collect(is_kakera_outcome_message)
+            queued = collect(self._is_own_outcome)
             if queued:
                 snapshot, parsed = queued[0]
                 return self._remember_kakera_outcome(snapshot, parsed)
         result = await self.actions.wait_for(
-            is_kakera_outcome_message,
+            self._is_own_outcome,
             timeout=timeout,
         )
         if result is not None:
             return self._remember_kakera_outcome(result[0], result[1])
         if collect is not None:
-            queued = collect(is_kakera_outcome_message)
+            queued = collect(self._is_own_outcome)
             if queued:
                 snapshot, parsed = queued[0]
                 return self._remember_kakera_outcome(snapshot, parsed)

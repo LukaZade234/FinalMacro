@@ -10,7 +10,7 @@ import "../views"
 
     The index is the contract between here and every shell's nav array, plus
     `ShellSwitcher.settingsPageIndex`, `IconRail.settingsIndex` and
-    `scripts/ui_preview.py`. Inserting a page means updating all of them.
+    `scripts/ui_preview.py`, and the shells' `onOpenChecks` (Mudae). Inserting a page means updating all of them.
 */
 Loader {
     id: host

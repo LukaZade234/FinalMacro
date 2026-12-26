@@ -102,3 +102,87 @@ def test_jsonl_log_rewrite_replaces_file(tmp_path):
 
     lines = path.read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["amount"] for line in lines] == [9]
+
+
+def _jsonl(path, rows):
+    from mudae.log_store import DebouncedJsonlLog
+
+    log = DebouncedJsonlLog(lambda: path, lambda: rows, delay_sec=999)
+    log.mark_dirty()
+    log.flush()
+    return log
+
+
+def _on_disk(path):
+    import json
+
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_a_failed_rewrite_is_still_a_rewrite_next_time(tmp_path, monkeypatch):
+    path, rows = tmp_path / "e.jsonl", [{"n": 0}, {"n": 1}]
+    log = _jsonl(path, rows)
+    rows[0] = {"n": "replaced"}
+
+    def disk_full(*_a):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr("mudae.log_store._write_jsonl", disk_full)
+        log.mark_dirty(rewrite=True)
+        log.flush()
+    assert log.is_dirty()
+    log.flush()
+    assert _on_disk(path) == rows and not log.is_dirty()
+
+
+def test_overlapping_flushes_write_each_row_once(tmp_path, monkeypatch):
+    import threading
+
+    from mudae import log_store
+
+    path, rows = tmp_path / "e.jsonl", [{"n": 0}]
+    log = _jsonl(path, rows)
+    real, writing, go = log_store._append_jsonl, threading.Event(), threading.Event()
+
+    def slow(*args):
+        writing.set()
+        go.wait(5)
+        real(*args)
+
+    monkeypatch.setattr(log_store, "_append_jsonl", slow)
+    rows.append({"n": 1})
+    log.mark_dirty()
+    first = threading.Thread(target=log.flush)
+    first.start()
+    assert writing.wait(5)
+    rows.append({"n": 2})
+    log.mark_dirty()
+    second = threading.Thread(target=log.flush)
+    second.start()
+    go.set()
+    first.join(5)
+    second.join(5)
+    assert _on_disk(path) == rows
+
+
+def test_half_an_append_is_taken_back(tmp_path, monkeypatch):
+    import json
+
+    path, rows = tmp_path / "e.jsonl", [{"n": 0}]
+    log = _jsonl(path, rows)
+    rows += [{"n": 1}, {"n": 2}]
+    real = json.dumps
+
+    def fails_on_2(obj, **kw):
+        if obj == {"n": 2}:
+            raise OSError("disk full")
+        return real(obj, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr("mudae.log_store.json.dumps", fails_on_2)
+        log.mark_dirty()
+        log.flush()
+    assert _on_disk(path) == [{"n": 0}]
+    log.flush()
+    assert _on_disk(path) == rows

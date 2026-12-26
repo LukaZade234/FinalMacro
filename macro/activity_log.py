@@ -131,6 +131,8 @@ class ActivityLog:
         if session_only:
             return
         self._state.activity_log.append(entry)
+        if entry.severity == "claim" and text.lower().startswith("claimed "):
+            self._state.claim_lines.append(entry)
         if len(self._state.activity_log) > self._max_lines:
             self._state.activity_log = self._state.activity_log[-self._max_lines :]
         if self._on_update:
@@ -142,6 +144,7 @@ class ActivityLog:
 
     def clear(self) -> None:
         self._state.activity_log.clear()
+        self._state.claim_lines.clear()
         if self._on_update:
             self._on_update()
 

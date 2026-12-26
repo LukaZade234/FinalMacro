@@ -152,7 +152,8 @@ def refresh_from_disk() -> bool:
     with _lock:
         if not _loaded or not _should_reload_unlocked():
             return False
-        _load_jsonl(_path)
+        if not _load_jsonl(_path):
+            return False
         _capture_disk_sig()
     _notify_index_rebuild()
     return True
@@ -251,31 +252,55 @@ def load_from_data_dir(directory: Path) -> None:
     _notify_index_rebuild()
 
 
-def _load_jsonl(path: Path) -> None:
-    _all.clear()
-    for kind in KINDS:
-        _by_kind[kind].clear()
+def _shared_strings() -> Any:
+    """``object_pairs_hook`` that keeps one copy of each repeated string.
+
+    Rows repeat the same 17 keys and mostly the same names and ids; a copy per
+    row took over 1 GB for 436k rows, shared it is under 400 MB.
+    """
+    shared: dict[str, str] = {}
+
+    def hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        row = {}
+        for key, value in pairs:
+            if type(value) is str and key != "recorded_at":  # unique per row
+                value = shared.setdefault(value, value)
+            row[shared.setdefault(key, key)] = value
+        return row
+
+    return hook
+
+
+def _load_jsonl(path: Path) -> bool:
+    """Replace the in-memory log with ``path``; False (nothing changed) if it
+    can't be read.
+
+    The old rows stay until the new ones are all in. Clearing first meant a
+    read error left an empty log that still counted its rows as saved, and the
+    next event then rewrote the whole file with just itself.
+    """
+    rows: list[dict[str, Any]] = []
+    decode = json.JSONDecoder(object_pairs_hook=_shared_strings()).decode
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = decode(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(row, dict) and str(row.get("kind") or "") in _by_kind:
+                    rows.append(row)
     except OSError:
-        return
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(row, dict):
-            continue
-        kind = str(row.get("kind") or "")
-        if kind not in _by_kind:
-            continue
-        _by_kind[kind].append(row)
-        _all.append(row)
+        return False
+    _all[:] = rows
+    for kind in KINDS:
+        _by_kind[kind][:] = [row for row in rows if row["kind"] == kind]
     _writer.reset_sync()
     _writer.set_synced_count(len(_all))
+    return True
 
 
 def _import_legacy_files(directory: Path) -> int:

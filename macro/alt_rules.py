@@ -80,6 +80,8 @@ class AltClaims:
     own_after: str = AFTER_KEEP
     force_divorce: bool = True
     spend_rt: bool = True
+    # Its ``$rt`` for one more claim on its own rolls (macro/alt_rolls.py).
+    own_rt: bool = False
     snipe_guard: bool = False
 
     @classmethod
@@ -93,6 +95,7 @@ class AltClaims:
             own_after=_pick(d.get("own_after"), (AFTER_GIVE, AFTER_KEEP), base.own_after),
             force_divorce=bool(d.get("force_divorce", base.force_divorce)),
             spend_rt=bool(d.get("spend_rt", base.spend_rt)),
+            own_rt=bool(d.get("own_rt", base.own_rt)),
             snipe_guard=bool(d.get("snipe_guard", base.snipe_guard)),
         )
 

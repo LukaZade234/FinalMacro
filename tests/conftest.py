@@ -30,6 +30,12 @@ def isolate_event_log(tmp_path: Path) -> None:
 
 
 @pytest.fixture(autouse=True)
+def isolate_session_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session log is opened as soon as a session starts; keep it out of data/."""
+    monkeypatch.setattr("macro.session_log._SESSION_DIR", tmp_path / "session_logs")
+
+
+@pytest.fixture(autouse=True)
 def fast_macro_timers(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Drop wall-clock waits that dominate suite runtime (~2 min → ~15 s)."""
     if request.node.get_closest_marker("slow"):

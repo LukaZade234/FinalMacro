@@ -135,7 +135,7 @@ Statistics, Debug, Settings. (`Utilities` was absorbed into Advisor.) Boxed's `a
 | `minigame_board.py` | 5×5 board / click helpers for the minigame log. ``normalize_sphere_emoji`` folds colour-blind ``spB2`` / ``spT2`` into ``spB`` / ``spT``. |
 | `settings_apply.py` | Push a settings preset to the server |
 | `state.py` | `AccountState`, `MacroPhase` |
-| `activity_log.py` / `session_log.py` | In-app log + on-disk session |
+| `activity_log.py` / `session_log.py` | In-app log + on-disk session (`.log` written line by line as it runs, `.json` at the end) |
 | `runtime_store.py` / `daily_store.py` | Resume `$tu` / daily resets across restarts |
 | `connection_recovery.py` | Reconnect after Discord blips |
 | `maintenance.py` | Backoff ladder (5 / 10 / 30 min, then stop) while Mudae is rebooting |
@@ -461,7 +461,29 @@ actions/monitor, `games=` its list, rewards to the ledger) then
 **Built so far:** connections, turn order, lane, scopes, settings, UI,
 transfers, sheets, kakera on the main's rolls, spare claims plus `$give`,
 automatic passing, the ledger, the force-divorce alt cycle (`RollCycleEngine.alt_fd_*` hooks, `ForceDivorceRecord.held_by`).
-**Not yet:** alt rolling and an alt's own `$rt` in the farm. Order and status are in `TODO.md`.
+**Alts' own rolls** (`macro/alt_rolls.py`): `AltRolls.batch_end`, run from
+the bridge's `alt_batch_end` between the spare claims and `give_pending`, only
+once the main's `rolls_left` is 0. It claims through `AltClaims.claim_own`.
+While `AltRolls.rolling` is set the bridge books no key or `$bku` event from a
+roll, and it drains the main's queue afterwards so the main's next roll can't
+take an alt's as its answer. Rule edits reach connected alts at once
+(`_alts_edited`). An alt's monitor stays `macro_active`, so a reply is paired
+only with a command that alt sent; marriages are never paired with one at all.
+
+**Settings preflight** (`macro/preflight.py`): pure comparison of stored
+`$settings` / `$ov` with a `MacroConfig`. The bridge exposes it as
+`preflightJson(channel, account)` for `views/PreflightView.qml` (the first pill
+on Mudae) and `runPreflightJson()` for `components/PreflightNotice.qml`, which
+every Run page places itself and which asks its shell for the Mudae page through
+`openChecks`. `_log_preflight` writes the feed lines on a fresh connect only,
+not on hops or notification-mode reconnects.
+
+**Live feed list** (`gui/components/FeedList.qml`): shared by the four Run
+designs built on `RunModel`. It adds and drops rows in place; swapping the
+model would show the oldest lines for a frame on every update.
+
+**Not yet:** an alt following a preset on its own rolls, and kakera / sphere
+buttons on them. Order and status are in `TODO.md`.
 
 ---
 

@@ -68,6 +68,9 @@ class AccountState:
     own_usernames: list[str] = field(default_factory=list)
     own_user_ids: list[int] = field(default_factory=list)
     activity_log: list["ActivityLogEntry"] = field(default_factory=list)
+    # This session's claim lines, kept apart because ``activity_log`` drops
+    # its oldest lines on a long run (gui/run_summary.py counts these).
+    claim_lines: list["ActivityLogEntry"] = field(default_factory=list)
     kakera_clicks_today: int = 0
     kakera_clicks_day: str = ""  # YYYY-MM-DD (UTC); resets daily
     perk8_priority_mode: str = "inactive"
@@ -151,7 +154,6 @@ class AccountState:
             "phase": self.phase.value,
             "own_usernames": list(self.own_usernames),
             "own_user_ids": list(self.own_user_ids),
-            "activity_log": [entry.to_dict() for entry in self.activity_log[-400:]],
             "kakera_clicks_today": self.kakera_clicks_today,
             "perk8_priority_mode": self.perk8_priority_mode,
             "perk8_last_seen_at": self.perk8_last_seen_at,

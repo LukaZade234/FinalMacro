@@ -779,6 +779,24 @@ Item {
                                 currentIndex: root.rules ? Math.max(0, root.altsData.presets.indexOf(root.rules.claims.own_preset_id) + 1) : 0
                                 onActivated: function(i) { root.setPart("claims", "own_preset_id", i === 0 ? "" : root.altsData.presets[i - 1]) }
                             }
+                            Hint {
+                                visible: root.rules && root.rules.claims.own_policy === "preset"
+                                text: "Not built yet: the alt won't roll with this. Pick first unclaimed to have it roll."
+                            }
+                            Hint {
+                                visible: root.rules && root.rules.claims.own_policy === "first"
+                                text: "After the main's rolls are spent, the alt rolls until it claims an unclaimed character. It only rolls while it has a claim."
+                            }
+                            SwitchRow {
+                                visible: root.rules && root.rules.claims.own_policy === "first"
+                                text: "Spend $rt on one more"
+                                checked: root.rules ? !!root.rules.claims.own_rt : false
+                                onToggled: function(on) { root.setPart("claims", "own_rt", on) }
+                            }
+                            Hint {
+                                visible: root.rules && root.rules.claims.own_policy === "first"
+                                text: "With its claim used it keeps rolling, and sends $rt only when another unclaimed character appears."
+                            }
                             Label { text: "Then" }
                             Seg {
                                 options: [{ v: "give", t: "give to main" }, { v: "keep", t: "keep" }]
@@ -795,7 +813,7 @@ Item {
                         }
                         Hint { text: "Main divorces → this alt claims (Emerald IV payout; the keys stay on the character) → gives it back → the main's own cycle. Alts take this in turn order; the character always ends with the main." }
                         SwitchRow {
-                            text: "Spend the alt's $rt too"
+                            text: "Spend $rt on a force-divorce cycle"
                             checked: root.rules ? root.rules.claims.spend_rt : false
                             onToggled: function(on) { root.setPart("claims", "spend_rt", on) }
                         }

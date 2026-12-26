@@ -30,7 +30,7 @@ from gui.bw_options_store import BwOptions, BwOptionsStore
 from gui.mudae_settings_presets import MudaeSettingsPresetStore
 from gui.presets import PresetStore
 from gui.run_summary import build_run_summary
-from gui.run_target import resolve_run_target, resolve_scope_target
+from gui.run_target import preset_id_for, resolve_run_target, resolve_scope_target
 from gui.scope_fetch import (
     ROUTE_HOP,
     ROUTE_TEMPORARY,
@@ -39,7 +39,7 @@ from gui.scope_fetch import (
     plan_scope_fetch,
 )
 from gui.server_profiles import ServerProfileStore
-from gui.settings import SETTINGS_PATH, load_settings, save_app_settings
+from gui.settings import SETTINGS_PATH, load_settings, read_settings, save_app_settings
 from gui.targets import ResolvedRunTarget, TargetStore
 from gui.update_check import MAX_COMMIT_SUMMARY, UpdateStatus, check_for_updates, pull_update
 from gui.mudae_wishlist_store import MudaeWishlist, MudaeWishlistStore
@@ -260,6 +260,7 @@ class AppBridge(QObject):
         self._alt_pool: Any = None
         self._alt_kakera: Any = None
         self._alt_claims: Any = None
+        self._alt_rolls: Any = None
         from macro.alt_ledger import AltLedger
 
         # Alts › Ledger: daily totals, transfers and pending gives, on disk.
@@ -1194,7 +1195,11 @@ class AppBridge(QObject):
             return
         if self._settings_file_mtime is not None and mtime == self._settings_file_mtime:
             return
-        saved = load_settings()
+        saved = read_settings()
+        if saved is None:
+            # Keep what is in memory: applying nothing would empty the accounts.
+            self._set_status("Settings file on disk can't be read — kept the current settings")
+            return
         self._apply_saved_settings(saved)
         self._settings_file_mtime = mtime
         self._set_status("Reloaded settings from disk")
@@ -2937,7 +2942,7 @@ class AppBridge(QObject):
         )
 
         if parsed.fields.get("bku") is not None:
-            if not should_record_roll_bku(
+            if self._alt_is_rolling() or not should_record_roll_bku(
                 parsed.fields,
                 self._macro_state.own_usernames,
                 self._macro_state.phase,
@@ -3001,6 +3006,10 @@ class AppBridge(QObject):
             self._persist_perk9_progress()
         return True
 
+    def _alt_is_rolling(self) -> bool:
+        """An alt's own rolls are landing: no roll now is the main's."""
+        return self._alt_rolls is not None and self._alt_rolls.rolling
+
     def _try_record_key_events(
         self,
         snapshot: MudaeMessageSnapshot,
@@ -3008,7 +3017,7 @@ class AppBridge(QObject):
     ) -> bool:
         from mudae.key_log import record_roll_key_events, should_record_roll_keys
 
-        if not should_record_roll_keys(
+        if self._alt_is_rolling() or not should_record_roll_keys(
             parsed.kind,
             parsed.fields,
             self._macro_state.own_usernames,
@@ -3348,6 +3357,10 @@ class AppBridge(QObject):
             allow_mudae_dms=self._allow_mudae_dms,
         )
         self._actions = DiscordActions(self._monitor)
+        self._actions.set_identity(
+            lambda: list(self._macro_state.own_usernames),
+            lambda: list(self._macro_state.own_user_ids),
+        )
         from macro.account_dailies import seconds_until_due
         from macro.roll_scheduler import earliest_wake_seconds
 
@@ -3413,6 +3426,7 @@ class AppBridge(QObject):
                     self._macro_state.own_user_ids = [own_id] if own_id is not None else []
                     self._on_connected(True)
                     self._on_macro_state()
+                    self._log_preflight()
                     if self._alts_on:
                         await self._start_alts(resolved.account_id, channel_id)
                 else:
@@ -3656,6 +3670,7 @@ class AppBridge(QObject):
             from macro.alt_claims import AltClaims
             from macro.alt_daily import AltDaily
             from macro.alt_passing import AltPassing
+            from macro.alt_rolls import AltRolls
 
             alt_claims = AltClaims(
                 pool,
@@ -3665,6 +3680,14 @@ class AppBridge(QObject):
                 main_has_claim=lambda: self._macro_state.claim_available is True,
             )
             self._alt_claims = alt_claims
+            alt_rolls = AltRolls(
+                pool,
+                alt_claims,
+                log=self._append_activity_log,
+                farm_active=lambda: self._engine is not None and self._engine.force_divorce_active,
+                should_stop=lambda: self._engine is None or self._engine.stop_requested,
+            )
+            self._alt_rolls = alt_rolls
             alt_passing = AltPassing(pool, log=self._append_activity_log)
             alt_daily = AltDaily(
                 pool,
@@ -3684,10 +3707,21 @@ class AppBridge(QObject):
             self._engine.before_roll_batch = alt_session_start
 
             async def alt_batch_end(ranked: list[Any]) -> None:
-                # Main not rolling: claims left this batch, then the gives,
-                # then kakera / spheres per each alt's Transfers setting.
+                # Main not rolling: claims left this batch, then the alts' own
+                # rolls, then the gives, then kakera / spheres per each alt's Transfers setting.
                 await alt_claims.wait_idle()
                 await alt_claims.batch_end(ranked)
+                # A batch cut short by a claim goes on rolling: the alts wait
+                # until the main's rolls are spent.
+                if int(self._macro_state.rolls_left or 0) <= 0:
+                    try:
+                        await alt_rolls.batch_end()
+                    except Exception as exc:  # noqa: BLE001 - the gives still go out
+                        self._append_activity_log(f"Alts: own rolls failed ({exc})")
+                    if self._actions:
+                        # The main's connection saw those rolls too; its next
+                        # roll must not take one as its answer.
+                        self._actions.drain_queue()
                 await alt_claims.give_pending()
                 await alt_passing.batch_end()
                 self._on_alts_live()
@@ -3777,6 +3811,7 @@ class AppBridge(QObject):
             self._engine.alt_account_for = None
             self._engine.alt_fd_find = None
         self._alt_claims = None
+        self._alt_rolls = None
         self._coordinator = None
         if self._actions:
             self._actions.set_lane(None, "")
@@ -4108,6 +4143,11 @@ class AppBridge(QObject):
         )
 
     def _alts_edited(self) -> None:
+        # Connected alts follow an edit at once, not after a reconnect.
+        pool = self._alt_pool
+        if pool is not None:
+            for acc, session in list(pool.sessions.items()):
+                session.spec.rules = self._alts.get(acc)
         self._persist()
         self.altsChanged.emit()
 
@@ -5133,6 +5173,70 @@ class AppBridge(QObject):
         payload["inferred"] = sheet.inferred
         return json.dumps(payload)
 
+    # ---- Mudae › checks (macro/preflight.py) --------------------------------
+
+    def _preflight_report(self, channel_profile_id: str, account_id: str) -> dict[str, Any] | None:
+        """One account's checks on one channel, against the preset it runs there."""
+        from gui.alts_store import ALT_TYPE
+        from macro.preflight import preflight
+
+        found = self._profiles.find_channel_by_profile_id(channel_profile_id)
+        account = self._accounts.find_account(account_id)
+        if found is None or account is None:
+            return None
+        channel = found[1]
+        preset_id = preset_id_for(account.id, channel.id, self._presets, self._targets)
+        report = preflight(
+            settings=channel.settings,
+            ov=self._profiles.account_sheet(channel, "ov", account_id=account.id).fields,
+            config=self._presets.find_preset(preset_id) or self._presets.active_preset(),
+            alt=account.type == ALT_TYPE,
+        )
+        report.update(account_id=account.id, account_name=account.name, preset=preset_id)
+        return report
+
+    @Slot(str, str, result=str)
+    def preflightJson(self, channel_profile_id: str, account_id: str) -> str:
+        """The checks page: this account in full, the others here as counts."""
+        report = self._preflight_report(channel_profile_id, account_id)
+        if report is None:
+            return json.dumps({"checks": [], "counts": {}, "unread_sheets": [], "others": []})
+        found = self._profiles.find_channel_by_profile_id(channel_profile_id)
+        serving: set[str] = set()
+        if channel_profile_id == self._default_fetch_scope()[1]:
+            serving = {self._alt_main_id(), *self._alts.enabled_alt_ids(self._accounts.accounts)}
+        report["others"] = []
+        for account in self._accounts.accounts:
+            if account.id == account_id:
+                continue
+            read = self._profiles.account_sheet(found[1], "ov", account_id=account.id).fields
+            if not read and account.id not in serving:
+                continue
+            other = self._preflight_report(channel_profile_id, account.id)
+            if other is not None:
+                report["others"].append(
+                    {"id": account.id, "name": account.name, "counts": other["counts"]}
+                )
+        return json.dumps(report)
+
+    @Slot(result=str)
+    def runPreflightJson(self) -> str:
+        """The Run target's own checks, for the box on the Run page."""
+        account_id, channel_profile_id = self._default_fetch_scope()
+        return json.dumps(self._preflight_report(channel_profile_id, account_id) or {})
+
+    def _log_preflight(self) -> None:
+        """Say once per connect what the macro will not be able to read."""
+        from macro.preflight import feed_lines
+
+        try:
+            account_id, channel_profile_id = self._default_fetch_scope()
+            report = self._preflight_report(channel_profile_id, account_id)
+            for text, severity in feed_lines(report) if report else []:
+                self._append_activity_log(text, severity=severity)  # type: ignore[arg-type]
+        except Exception as exc:  # noqa: BLE001 - advice must never stop a run
+            self._append_activity_log(f"Settings check failed: {exc}")
+
     @Slot(str, result=str)
     @Slot(str, str, result=str)
     def formatChannelBonusDisplayJson(
@@ -5640,8 +5744,9 @@ class AppBridge(QObject):
             if command == "listsend":
                 await self._send_mudae_list_for(actions, resolved, channel_profile_id)
                 return
-            if command == "sheets":
-                missing = await self._fetch_sheet_set(actions)
+            if command in ("sheets", "checks"):
+                kinds = ("bonus", "shop", "ov") if command == "sheets" else ("settings", "ov")
+                missing = await self._fetch_sheet_set(actions, kinds)
                 self._on_status(
                     f"Sheets · {resolved.label}" + (f" · no reply to ${', $'.join(missing)}" if missing else "")
                 )

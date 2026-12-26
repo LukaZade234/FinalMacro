@@ -1861,6 +1861,11 @@ spawn's footer — display only; a green circle must not be read as perk 8
 or as the spawn flag. `RollCycleEngine` waits for the follow-up and
 handles it without decrementing the roll pool.
 
+Only an **owned** character carries perk 6, so the macro does not wait for a
+spawn after an unclaimed roll, nor re-fetch that roll for late kakera / sphere
+buttons (none on 4,289 unclaimed rolls logged). About 0.5 s a roll, which is
+what lets a small account's ~20 rolls fit inside the 45 s claim timer.
+
 **Unclaimed spawn / wishprotect:** the spawn can be an unclaimed wishlist
 character. A `$shop` upgrade makes that claim **free once per day**, shown
 as a **green** Discord button (`style=success`) with the `:free:` emoji.
@@ -2606,6 +2611,21 @@ to say it can claim. The characters are `$give`n to the main at the end of
 the batch, after the main stops rolling. A give that fails is kept and tried
 again at the next batch end.
 
+**The alts' own rolls** (`macro/alt_rolls.py`). An alt whose Whose rolls is
+"main's, then own" or "own", with On its own rolls › **first unclaimed**,
+rolls after the main's batch, once the main has no rolls left and the spare
+claims are made. One alt rolls at a time, in turn order, with the run's roll
+command and pacing. It claims the first unclaimed character it rolls, with no
+other requirement and in any hour, then stops; the rest of its rolls are left.
+With **Spend $rt on one more** on (off by default) it rolls on after that claim,
+and once another unclaimed character appears sends `$rt` and claims it too; no
+such character, no `$rt` spent. The same goes for an alt that starts without a
+claim. It holds the `$rt` only in the last 2 minutes before its claim reset.
+With Then › give to main the character goes out with the batch-end gives.
+An alt without a claim doesn't roll, and neither does any alt while the
+force-divorce farm runs (the divorced target could come up on its roll). The
+log says why an alt didn't roll. A perk-6 free claim is not taken.
+
 **Passing kakera and spheres automatically.** At the end of the main's batch,
 after the claimed characters are given, each alt passes kakera and spheres
 per its Transfers setting: end of session (every batch end), once a day
@@ -2705,9 +2725,8 @@ it is manual on purpose. List commands are sent **only** by `Advisor › Lists �
 Send to Mudae`, after a confirmation, never on their own. `$ov` is *read* on
 request (Fetch `$ov` on the Mudae scope bar) and never sent on its own; nothing
 this app does edits it.
-- Alts rolling: the alts claim, click and transfer for the main on the
-main's rolls, but don't roll themselves yet (`ARCHITECTURE.md` ›
-Multi-account runtime).
+- Alts following a preset on their own rolls, or clicking kakera / sphere
+buttons on them. They roll only for the first unclaimed character.
 - Driving claim / kakera / roll from parsed `$settings` / `$bonus` / `$shop`
 (parsers are trusted for storage; power max and perk 9 cap are the
 exceptions already wired).
