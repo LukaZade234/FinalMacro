@@ -191,6 +191,7 @@ def _perk_payload(
         put("chaos_double_pct", 0)
     elif number == 8:
         put("kakera_boost_pct", 0)
+        put("starwish_share_pct", 1)
     elif number == 10:
         put("ot_chance_pct", 0)
     else:
@@ -255,6 +256,8 @@ def parse_shop(content: str) -> ParseResult:
     p8 = perks.get("8") or {}
     if p8.get("kakera_boost_pct") is not None:
         fields["perk8_kakera_boost_pct"] = p8["kakera_boost_pct"]
+    if p8.get("starwish_share_pct") is not None:
+        fields["perk8_starwish_share_pct"] = p8["starwish_share_pct"]
     p10 = perks.get("10") or {}
     if p10.get("ot_chance_pct") is not None:
         fields["perk10_ot_chance_pct"] = p10["ot_chance_pct"]

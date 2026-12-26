@@ -170,6 +170,8 @@ def format_roll_line(fields: dict[str, Any]) -> str:
             parts.append("❌ key limit reached")
     if fields.get("starwish"):
         parts.append(":starwish:")
+    elif fields.get("starwish_share"):
+        parts.append("\N{SHOOTING STAR}")
     if fields.get("bku_reset"):
         try:
             parts.append(f":bku: +{int(fields.get('bku')):,}")

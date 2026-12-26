@@ -97,6 +97,12 @@ def _letters(value: Any, _config: MacroConfig, _alt: bool) -> tuple[str, str, st
     return WARN, "on", "The macro has never been tested with letters on. Clicks may still work.", []
 
 
+def _claim_spheres(value: Any, _config: MacroConfig, _alt: bool) -> tuple[str, str, str, list[str]]:
+    if value:
+        return OK, "on", "Spheres earned from claims are counted.", []
+    return WARN, "off", "Claim messages hide the spheres they earn, so Statistics misses them.", []
+
+
 # (field, label, sheet, needs a Mudae admin, check)
 CHECKS = (
     ("setfooter", "Roll footer", "ov", False, _footer),
@@ -104,6 +110,7 @@ CHECKS = (
     ("wishdm", "Private wishes", "ov", False, _private_wishes),
     ("rollsleft", "Rolls-left message", "ov", False, _rolls_left),
     ("toggleletters", "Letters on buttons", "ov", False, _letters),
+    ("spheredm", "Spheres on claims", "ov", False, _claim_spheres),
 )
 
 

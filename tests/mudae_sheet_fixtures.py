@@ -271,6 +271,7 @@ OV_REPLY = (
     "\xb7 Increased rarity for owned characters: **none** ($persrare)\n"
     "\xb7 Private wishes: **n  n  n** ($wishdm)\n"
     "\xb7 Kakera badges notifications: **enabled** ($kakeradm)\n"
+    "\xb7 Spheres displayed when claiming: **enabled** ($spheredm)\n"
     "\xb7 Emoji notification for disabled characters: **enabled** ($hideinfodisable)\n"
     "\xb7 Allow other users to move pages: **enabled** ($togglemovepage)\n"
     "\xb7 Letters added next to kakera or spheres buttons for yourself: **disabled** ($toggleletters)\n"

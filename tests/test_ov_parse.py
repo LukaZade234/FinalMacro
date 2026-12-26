@@ -69,6 +69,7 @@ def test_the_header_supplies_player_premium():
 def test_values_coerce_by_shape():
     fields = parse_ov(OV_REPLY).fields
     assert fields["kakeradm"] is True
+    assert fields["spheredm"] is True
     assert fields["toggleletters"] is False
     # `$persrare` is a multiplier whose lowest setting is 1, which Mudae writes
     # as "none" because multiplying by one changes nothing — so this is a value,
@@ -104,7 +105,7 @@ def test_the_summary_names_the_field_that_matters():
     summary = parse_ov(OV_REPLY).summary
     assert summary.startswith("$ov")
     assert "$persrare none" in summary
-    assert "17/17 fields" in summary
+    assert "18/18 fields" in summary
 
 
 # --- telling it apart from the other sheets ---------------------------------

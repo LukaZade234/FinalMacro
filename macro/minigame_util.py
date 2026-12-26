@@ -11,7 +11,7 @@ from mudae.parsers.minigame_exhausted import (
 )
 
 # Mudae rejects multipliers above this; spend the rest in a follow-up game.
-MAX_MINIGAME_USES = 10
+MAX_MINIGAME_USES = 25
 
 
 def minigame_command(name: str, uses: int = 1) -> str:
@@ -21,7 +21,7 @@ def minigame_command(name: str, uses: int = 1) -> str:
 
 
 def minigame_use_batches(total: int, *, max_uses: int = MAX_MINIGAME_USES) -> list[int]:
-    """Split ``total`` uses into chunks of at most ``max_uses`` (e.g. 11 → [10, 1])."""
+    """Split ``total`` uses into chunks of at most ``max_uses`` (e.g. 26 → [25, 1])."""
     remaining = max(0, int(total))
     if remaining <= 0:
         return []

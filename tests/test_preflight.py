@@ -9,7 +9,7 @@ import pytest
 from macro.config import MacroConfig
 from macro.preflight import feed_lines, preflight
 
-GOOD_OV = {"setfooter": True, "wishdm": ["n", "n", "n"], "rollsleft": "below the image", "toggleletters": False}
+GOOD_OV = {"setfooter": True, "wishdm": ["n", "n", "n"], "rollsleft": "below the image", "toggleletters": False, "spheredm": True}
 GOOD_SETTINGS = {"togglekakerarolls": True}
 
 
@@ -34,7 +34,7 @@ def _run(ov=None, settings=None, config=None, alt=False):
 
 def test_a_good_setup_says_nothing():
     report, _ = _run()
-    assert report["counts"] == {"bad": 0, "warn": 0, "unread": 0, "ok": 5}
+    assert report["counts"] == {"bad": 0, "warn": 0, "unread": 0, "ok": 6}
     assert feed_lines(report) == []
 
 
@@ -79,10 +79,10 @@ def test_an_unfamiliar_rolls_left_place_is_shown_as_mudae_wrote_it():
 
 def test_unread_is_never_reported_as_fine_or_broken():
     report = preflight(settings=GOOD_SETTINGS, ov={}, config=_config())
-    assert report["counts"] == {"bad": 0, "warn": 0, "unread": 4, "ok": 1}
+    assert report["counts"] == {"bad": 0, "warn": 0, "unread": 5, "ok": 1}
     assert report["unread_sheets"] == ["$ov"]
     ((line, severity),) = feed_lines(report)
-    assert severity == "info" and "4 settings" in line and "$ov" in line
+    assert severity == "info" and "5 settings" in line and "$ov" in line
     # Sheet read, one line missing from it: say that instead.
     _, checks = _run({"rollsleft": None})
     assert checks["rollsleft"]["status"] == "unread" and "wasn't in it" in checks["rollsleft"]["why"]
@@ -131,7 +131,7 @@ def test_fixing_the_setting_clears_it(bridge):
     bridge.store("main", "settings", GOOD_SETTINGS)
     bridge.store("main", "ov", {**GOOD_OV, "setfooter": False})
     bridge.store("main", "ov", GOOD_OV)
-    assert json.loads(bridge.runPreflightJson())["counts"]["ok"] == 5
+    assert json.loads(bridge.runPreflightJson())["counts"]["ok"] == 6
 
 
 def test_an_unknown_scope_is_empty_not_an_error(bridge):
@@ -170,3 +170,11 @@ def test_the_checks_fetch_sends_only_its_two_sheets(bridge):
         )
     )
     assert seen == [("settings", "ov")]
+
+
+def test_hidden_claim_spheres_only_warn():
+    report, checks = _run({"spheredm": False})
+    assert (checks["spheredm"]["status"], checks["spheredm"]["value"]) == ("warn", "off")
+    assert feed_lines(report) == []
+    # An $ov stored before Mudae added the line: unread, not off.
+    assert _run({"spheredm": None})[1]["spheredm"]["status"] == "unread"

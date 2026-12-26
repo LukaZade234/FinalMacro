@@ -2299,3 +2299,29 @@ def test_character_embed_pipeline():
     assert result.fields["character_name"] == "Rem"
     assert result.fields["total_kakera"] == 510
     assert result.fields.get("series") == "Re:Zero"
+
+
+def test_shop_8_starwish_share_marker_on_a_roll():
+    """Live roll, 2026-12-26: wished and fully upgraded, but not a starwish."""
+    from mudae.live_feed import format_roll_line
+
+    def roll(description, footer):
+        snapshot = MudaeMessageSnapshot(
+            message_id=1, channel_id=2, channel_name="c", guild_id=3, guild_name="g",
+            author_id=4, author_name="Mudae", is_mudae=True, content="",
+            embeds=[{"title": "", "author": "Maki Zenin", "description": description,
+                     "footer": footer, "image_url": ""}],
+            buttons=[], created_at="20:38:47",
+        )
+        return parse_message(snapshot, reply_to_command="wa").fields
+
+    text = "Jujutsu Kaisen <:wlslot:633217442151137280>\nClaims: #45\nLikes: #62\n**153,799**<:kakera:1>"
+    plain = text.replace(" <:wlslot:633217442151137280>", "")
+    both = roll(text, "\u26a1/2 23\U0001f534 (\U0001f320\U0001f5112,006)  \u00b7 Belongs to me")
+    assert both["starwish_share"] is True
+    assert both["starwish"] is False
+    assert both["perk_8"] is True
+    assert both["series"] == "Jujutsu Kaisen"
+    assert "\U0001f320" in format_roll_line(both)
+    assert roll(plain, "(\U0001f320\U0001f5112,006)  \u00b7 Belongs to me")["starwish_share"] is True
+    assert not roll(plain, "(\U0001f5112,006)  \u00b7 Belongs to me").get("starwish_share")

@@ -191,3 +191,52 @@ def test_idle_timer_resets_on_new_message(chaos, monkeypatch):
     assert chaos.open_window() is None
     kinds = [row["kind"] for row in chaos._events[-1]["messages"]]
     assert kinds == ["kakera_claim", "unknown"]
+
+
+def test_doubled_click_marks_only_the_first_payout(chaos):
+    chaos.begin_window(
+        clicked_message_id=10, character_name="Rem", button_style="primary", doubled=True
+    )
+    claim = ParseResult(kind=MessageKind.KAKERA_CLAIM, summary="", fields={"amount": 2})
+    chaos.note_parsed(_snapshot(11, content="+$k"), claim)
+    assert chaos.take_doubled_claim() is True
+    assert chaos.take_doubled_claim() is False
+    stored = chaos.close_open_window("idle")
+    assert stored["doubled"] is True
+    assert stored["button_style"] == "primary"
+    assert "_doubled_pending" not in stored
+
+
+def test_plain_click_is_not_doubled(chaos):
+    assert chaos.take_doubled_claim() is False
+    chaos.begin_window(clicked_message_id=10, character_name="Rem", button_style="secondary")
+    assert chaos.take_doubled_claim() is False
+
+
+def test_bridge_books_the_doubled_payout_once(chaos, tmp_path):
+    """Another player's chaos claim in the window must not use the mark up."""
+    from types import SimpleNamespace
+
+    from gui.bridge import AppBridge
+    from mudae import kakera_log
+
+    kakera_log.reset_for_tests(tmp_path / "events.jsonl")
+    try:
+        stub = SimpleNamespace(
+            _macro_state=SimpleNamespace(own_usernames=["me"], phase=None),
+            _alt_is_rolling=lambda: False,
+        )
+
+        def book(message_id, name):
+            fields = {"amount": 200, "kakera_type": "kakeraC", "claimed_by": name}
+            parsed = ParseResult(kind=MessageKind.KAKERA_CLAIM, summary="", fields=fields)
+            return AppBridge._try_record_kakera_earning(stub, _snapshot(message_id), parsed)
+
+        chaos.begin_window(clicked_message_id=10, character_name="Rem", doubled=True)
+        assert book(11, "someone") is False
+        assert book(12, "me") is True
+        assert book(13, "me") is True
+        events = kakera_log.get_kakera_events()
+        assert [e.get("chaos_doubled", False) for e in events] == [True, False]
+    finally:
+        kakera_log.reset_for_tests()

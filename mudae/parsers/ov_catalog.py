@@ -77,6 +77,14 @@ OV_MEANINGS: tuple[OvMeaning, ...] = (
         "Kakera badge notifications",
     ),
     OvMeaning(
+        "spheredm",
+        "Spheres shown when claiming",
+        "$spheredm",
+        "privacy",
+        "bool",
+        "Whether claim messages show the spheres earned from $kt floor 6",
+    ),
+    OvMeaning(
         "hideinfodisable",
         "Emoji for disabled characters",
         "$hideinfodisable",
@@ -210,6 +218,7 @@ MEANING_BY_LABEL: dict[str, OvMeaning] = {
     normalize_label("Increased rarity for owned characters"): MEANING_BY_KEY["persrare"],
     normalize_label("Private wishes"): MEANING_BY_KEY["wishdm"],
     normalize_label("Kakera badges notifications"): MEANING_BY_KEY["kakeradm"],
+    normalize_label("Spheres displayed when claiming"): MEANING_BY_KEY["spheredm"],
     normalize_label("Emoji notification for disabled characters"): MEANING_BY_KEY[
         "hideinfodisable"
     ],

@@ -32,7 +32,7 @@ Item {
                            perk_8_types_allowed: [], auto_use_dk: false,
                            perk_8_power_save: true, perk_8_power_window_hours: 4 },
         us_roll_kakera: { override: false, skip_kakera: false, types_allowed: [] },
-        us_mode: { us_batch_size: 20, us_reset_margin_minutes: 2,
+        us_mode: { us_batch_size: 100, us_reset_margin_minutes: 2,
                    us_keep_draining: false, us_stop_on_power_exhausted: false,
                    us_stop_on_key_limit: false,
                    us_stop_after_rolls_enabled: false, us_stop_after_rolls: 100,
@@ -471,11 +471,11 @@ Item {
                             onEditingFinished: setDraftField("expert", "claim_expire_sec", parseInt(text) || 45)
                         }
 
-                        Label { text: "Rolls per $us"; color: Theme.fgSecondary; font.pixelSize: 11; Layout.preferredWidth: 180 }
+                        Label { text: "Most rolls per $us (up to 100)"; color: Theme.fgSecondary; font.pixelSize: 11; Layout.preferredWidth: 180 }
                         ThemedTextField {
                             Layout.fillWidth: true
-                            text: draft.us_mode.us_batch_size !== undefined ? draft.us_mode.us_batch_size.toString() : "20"
-                            onEditingFinished: setDraftField("us_mode", "us_batch_size", parseInt(text) || 20)
+                            text: draft.us_mode.us_batch_size !== undefined ? draft.us_mode.us_batch_size.toString() : "100"
+                            onEditingFinished: setDraftField("us_mode", "us_batch_size", parseInt(text) || 100)
                         }
                     }
                 }

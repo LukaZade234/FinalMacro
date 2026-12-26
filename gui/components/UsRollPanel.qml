@@ -107,7 +107,7 @@ ColumnLayout {
             Layout.fillWidth: true
 
             Label {
-                text: "Rolls per $us command"
+                text: "Most rolls per $us command (Mudae allows 20 + 1% of your stack, up to 100)"
                 color: Theme.fgSecondary
                 font.pixelSize: 11
                 Layout.preferredWidth: 180
@@ -116,9 +116,9 @@ ColumnLayout {
             ThemedTextField {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 32
-                placeholderText: "1–20"
-                text: intField("us_mode", "us_batch_size") || "20"
-                onEditingFinished: onPatchUsMode("us_batch_size", parseInt(text) || 20)
+                placeholderText: "1–100"
+                text: intField("us_mode", "us_batch_size") || "100"
+                onEditingFinished: onPatchUsMode("us_batch_size", parseInt(text) || 100)
             }
 
             Label {

@@ -38,7 +38,7 @@ from macro.force_divorce import (
     target_from_harem,
 )
 from macro.wishlist import normalize_wishlist_name
-from macro.config import MacroConfig
+from macro.config import US_BASE_REQUEST, MacroConfig
 from macro.runtime_store import (
     RuntimeRestoreResult,
     apply_to_state,
@@ -109,6 +109,10 @@ _PERK6_SPAWN_WAIT_SEC = 0.5  # brief poll; queue drain catches late spawns
 _PERK6_SPAWN_POLL_SEC = 0.25
 _PERK6_POST_SETTLE_SEC = 1.2  # pause after spawn reactions before next roll
 _US_ADD_SETTLE_SEC = 1.0  # pause after $us N before the first $wa
+# Rolls still unspent at the rolls reset are wiped, so an add bigger than the
+# old 20 must be rollable before it. $us rolls run at about 2.1 s each (3 s for
+# the slow ones); 4 s leaves room for kakera clicks.
+_US_SEC_PER_ROLL = 4.0
 # $forcedivorce is a two-step exchange: the command, then a plain "y".
 _FORCE_DIVORCE_PROMPT_TIMEOUT_SEC = 12.0
 _FORCE_DIVORCE_RESULT_TIMEOUT_SEC = 12.0
@@ -922,7 +926,6 @@ class RollCycleEngine:
 
         target = session.target.name if session.target else "the target"
         cmd = self._config.normalized_roll_command()
-        max_request = self._config.us_batch()
         margin = max(0, self._config.us_reset_margin_minutes)
 
         # Rolls already moved off the stack come first. Mudae spends the ``$us``
@@ -979,7 +982,9 @@ class RollCycleEngine:
         self._state.us_stacked = stack
 
         failed_adds = 0
-        while session.phase == force_divorce.HUNTING and stack >= 1:
+        short_batches = 0
+        leftover = 0  # added rolls still unspent after a batch broke off
+        while session.phase == force_divorce.HUNTING and (stack >= 1 or leftover > 0):
             if self._stop.is_set():
                 break
             reset_m = self._state.rolls_reset_minutes
@@ -987,8 +992,12 @@ class RollCycleEngine:
                 # Rolls added this close to the reset are wiped unspent.
                 self._log("$forcedivorce: rolls reset is due — stopping the hunt")
                 break
-            request = min(max_request, int(stack))
-            usable = await self._add_us_batch(request)
+            # A claim mid-batch starts the next cycle on the spot (see
+            # ``_force_divorce_roll_check``), so the rest of the batch hunts for
+            # it; after the last cycle the rest is simply rolled out.
+            request = 0 if leftover else self._us_request(stack)
+            usable = leftover or await self._add_us_batch(request)
+            leftover = 0
             if usable <= 0:
                 # Retry rather than abandon the hunt on one dropped command:
                 # the character stays exposed for as long as the hunt is off,
@@ -1018,8 +1027,19 @@ class RollCycleEngine:
             if halt:
                 self._log_us_halt(halt)
                 break
-            if done < usable:
+            if done >= usable:
+                short_batches = 0
+                continue
+            # A roll went unanswered. Up to 100 added rolls would be wiped at
+            # the reset, so ask $tu what is left and carry on with those.
+            short_batches += 1
+            if (
+                self._stop.is_set()
+                or short_batches >= _MAX_FAILED_US_ADDS
+                or not await self.run_tu()
+            ):
                 break
+            leftover = int(self._state.rolls_us_bonus or 0)
         if session.phase == force_divorce.HUNTING:
             if stack < 1:
                 self._log(
@@ -1803,6 +1823,9 @@ class RollCycleEngine:
         if session_meta:
             self.begin_session("forcedivorce", session_meta)
         self._force_divorce = ForceDivorceSession()
+        # Limits left over from an earlier $us run must not halt the hunt.
+        self._us_stop = UsModeStopOptions()
+        self._us_rolls_done = 0
         self._stop.clear()
         self._task = asyncio.create_task(
             self._run_cycle(), name="forcedivorce-roll-cycle"
@@ -2817,7 +2840,7 @@ class RollCycleEngine:
     async def _run_us_cycle(self) -> None:
         """Roll out the usable pool, top it up from the ``$us`` stack, repeat.
 
-        Mudae's ``$us`` stack holds a pool of rolls; ``$us <1-20>`` moves that
+        Mudae's ``$us`` stack holds a pool of rolls; ``$us <n>`` moves that
         many into the usable count until the next rolls reset, where they (and
         any unused ``$us`` rolls) are wiped. So this loop:
 
@@ -2839,7 +2862,6 @@ class RollCycleEngine:
             self._actions.drain_queue()
             self._reset_roll_stop_tracker()
             cmd = self._config.normalized_roll_command()
-            max_request = self._config.us_batch()
             margin = max(0, self._config.us_reset_margin_minutes)
             add_delay = self._config.us_add_delay()
             read_before_add_delay = self._config.us_read_before_add_delay()
@@ -3134,7 +3156,7 @@ class RollCycleEngine:
                         and us_stack >= 1
                         and failed_adds == 0
                     ):
-                        request = min(max_request, int(us_stack))
+                        request = self._us_request(us_stack)
                         self._log(
                             f"$us mode: {us_stack:g} stacked — adding "
                             f"{self._config.prefix}us {request}"
@@ -3214,7 +3236,7 @@ class RollCycleEngine:
                         self._log("$us mode: no $us rolls left in the stack — stopping")
                         break
 
-                    request = min(max_request, int(us_stack))
+                    request = self._us_request(us_stack)
                     if just_read_stack:
                         self._log(
                             f"$us mode: waiting {read_before_add_delay:g}s after "
@@ -3627,6 +3649,19 @@ class RollCycleEngine:
                 )
                 await self._sleep(_US_STACK_RETRY_PAUSE_SEC)
         return None
+
+    def _us_request(self, stack: float) -> int:
+        """Rolls for the next ``$us N``: Mudae's cap and the preset's, but no
+        more than the session cap still allows or the time left can spend."""
+        request = self._config.us_batch(stack)
+        if self._us_stop.stop_after_rolls_enabled:
+            left = int(self._us_stop.stop_after_rolls) - self._us_rolls_done
+            request = min(request, max(1, left))
+        if request > US_BASE_REQUEST:
+            seconds = seconds_until_rolls_reset_estimate(self._state.rolls_reset_at)
+            fits = int((seconds or 0) // _US_SEC_PER_ROLL)
+            request = min(request, max(US_BASE_REQUEST, fits))
+        return request
 
     async def _roll_us_batch(
         self,

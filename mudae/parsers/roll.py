@@ -26,6 +26,9 @@ _SERIES_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*\s*·")
 _CLAIMS_RANK_RE = re.compile(r"Claims:\s*#([\d,]+)", re.IGNORECASE)
 _LIKES_RANK_RE = re.compile(r"Likes:\s*#([\d,]+)", re.IGNORECASE)
 _STARWISH_RE = re.compile(r"<:sw:", re.IGNORECASE)
+# Shop perk 8 gives this roll's buttons a share of the starwish kakera bonus.
+_STARWISH_SHARE_RE = re.compile(r"<:wlslot:", re.IGNORECASE)
+_STARWISH_SHARE_FOOTER = "\N{SHOOTING STAR}"
 _NEW_SOULMATE_RE = re.compile(
     r"now your\s+\*{0,2}soulmate\*{0,2}!?",
     re.IGNORECASE,
@@ -58,6 +61,7 @@ ROLL_FIELD_KEYS: tuple[str, ...] = (
     "character_name",
     "series",
     "starwish",
+    "starwish_share",
     "new_soulmate",
     "bku",
     "bku_reset",
@@ -344,6 +348,8 @@ def parse_roll(
     fields["character_name"] = character_name
     fields["series"] = _parse_series(description)
     fields["starwish"] = _is_starwish(description)
+    if _STARWISH_SHARE_RE.search(description) or _STARWISH_SHARE_FOOTER in _footer_prefix(footer):
+        fields["starwish_share"] = True
     new_soulmate = _is_new_soulmate(description)
     fields["new_soulmate"] = True if new_soulmate else None
     bku, total_kakera, bku_reset = _parse_roll_kakera(description)
@@ -414,6 +420,8 @@ def parse_roll(
         summary += f" · {fields['series']}"
     if fields.get("starwish"):
         summary += " · starwish"
+    if fields.get("starwish_share"):
+        summary += " · starwish bonus (shop 8)"
     if wished_by:
         summary += f" · wished by {len(wished_by)}"
     if new_soulmate:

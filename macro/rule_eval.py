@@ -68,6 +68,7 @@ class ButtonChoice:
     kind: str = ""
     label: str = ""
     emoji: str = ""
+    style: str = ""
 
 
 @dataclass
@@ -157,6 +158,7 @@ def _make_button_choice(message_id: int | None, button: dict[str, Any]) -> Butto
         kind=str(button.get("kind") or ""),
         label=str(button.get("label") or ""),
         emoji=_kakera_emoji(button),
+        style=str(button.get("style") or ""),
     )
 
 

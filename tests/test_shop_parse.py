@@ -260,3 +260,26 @@ def test_raw_components_cache_does_not_need_message_slots():
     assert "You have 55,613 :sp:" in snapshot.content
     result = parse_message(snapshot, reply_to_command="shop")
     assert result.fields["perk9_click_max"] == 15
+
+
+def test_perk_8_starwish_share():
+    """Second perk-8 line, added by Mudae in December 2026."""
+    from mudae.parsers.shop_catalog import format_perk_display
+
+    head = "Upgrade bonuses given by ouroperks.\n"
+    boost = "On characters fully upgraded, the kakera buttons of perk 8 give more kakera. Boost (additive with $bk): "
+    share = (
+        "When clicking on kakera buttons spawned by perk 8 on a wished and fully upgraded "
+        "character you didn't starwish, a part of the starwish kakera bonus (see $swx) is applied: "
+    )
+    maxed = parse_shop(f"{head}[MAX]  {boost}50%\n{share}100%\n").fields
+    assert maxed["perks"]["8"]["starwish_share_pct"] == 100
+    assert maxed["perk8_starwish_share_pct"] == 100
+    assert format_perk_display("8", maxed["perks"]["8"]) == "MAX · 50% · 100% of starwish"
+
+    part = parse_shop(f"{head}[LVL 3]  {boost}15% > 20%\n{share}30% > 40%\n").fields
+    assert part["perks"]["8"]["starwish_share_pct"] == 30
+    assert part["perks"]["8"]["next_starwish_share_pct"] == 40
+    # Sheets read before the update have no second line.
+    old = parse_shop(f"{head}[MAX]  {boost}50%\n").fields
+    assert "perk8_starwish_share_pct" not in old

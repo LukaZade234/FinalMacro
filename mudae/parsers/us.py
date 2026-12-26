@@ -1,7 +1,7 @@
 """Parse Mudae ``$us`` (use stacked rolls) responses.
 
 Sending ``$us`` on its own reports how many rolls are *stacked* in the pool,
-e.g. ``You have **7,872.8** rolls stacked.``. ``$us <n>`` (1-20) then moves
+e.g. ``You have **7,872.8** rolls stacked.``. ``$us <n>`` then moves
 that many into the usable roll count until the next rolls reset.
 """
 

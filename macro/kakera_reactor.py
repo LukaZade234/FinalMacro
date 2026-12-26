@@ -43,7 +43,7 @@ from macro.rule_eval import (
     slice_kakera_budget_candidates,
 )
 from macro.state import AccountState
-from mudae.buttons import is_claim_button, is_kakera_button
+from mudae.buttons import is_claim_button, is_doubled_chaos_button, is_kakera_button
 from mudae.chaos_capture import arm_idle_watch, begin_window, bind_notify, close_open_window
 from mudae.types import MessageKind, MudaeMessageSnapshot, ParseResult
 
@@ -343,7 +343,17 @@ class KakeraReactor:
         chaos = (choice.emoji or "") == _CHAOS_EMOJI
         if chaos:
             bind_notify(self.log, asyncio.get_running_loop())
-            begin_window(clicked_message_id=message_id, character_name=character)
+            doubled = is_doubled_chaos_button(
+                {"emoji": choice.emoji, "style": choice.style}
+            )
+            if doubled:
+                self.log(f"chaos: {character} · double rewards (shop perk 7)")
+            begin_window(
+                clicked_message_id=message_id,
+                character_name=character,
+                button_style=choice.style,
+                doubled=doubled,
+            )
         confirmed = False
         wait_timed_out = False
         try:
@@ -953,6 +963,7 @@ class KakeraReactor:
                 message_id=message_id,
                 kind="kakera",
                 emoji=emoji,
+                style=str(btn.get("style") or ""),
             )
             result = await self._click_with_power_recovery(
                 message_id=message_id,

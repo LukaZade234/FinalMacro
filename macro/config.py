@@ -288,6 +288,16 @@ class ForceDivorceRules:
 # Mudae's own ceiling on one ``$kl`` command.
 KL_MAX_BATCH = 12_000
 
+# "$us N": N can be 20 plus 1% of the stack, and never adds more than 100 (a
+# bigger N is accepted, but only 100 are added).
+US_BASE_REQUEST = 20
+US_MAX_REQUEST = 100
+
+
+def us_request_cap(stack: float) -> int:
+    """The most rolls Mudae adds for one ``$us N`` with this many stacked."""
+    return min(US_MAX_REQUEST, US_BASE_REQUEST + int(max(0.0, float(stack)) // 100))
+
 
 # When automatic ``$kl`` runs (see `macro/roll_cycle.py` › auto kakera loot).
 KL_AUTO_DAILY = "daily"    # once per UTC day, after that day's minigames and first rolls
@@ -378,12 +388,13 @@ class MacroConfig:
     humanize_roll_delay: bool = False
     roll_delay_jitter_sec: float = 0.4
     claim_expire_sec: int = 45
-    # $us mass-roll mode: rolls Mudae adds per "$us N" (capped at 20 by Mudae),
+    # $us mass-roll mode: the most rolls to ask for per "$us N" (Mudae's own cap
+    # grows with the stack, see us_request_cap),
     # and how close to the hourly rolls reset (minutes) we refuse to add more
     # $us rolls since a reset would clear them. us_add_delay_sec is how long to
     # wait after sending "$us N" before re-checking $tu, so Mudae has time to
     # register the command (sending follow-ups too fast makes it ignore them).
-    us_batch_size: int = 20
+    us_batch_size: int = US_MAX_REQUEST
     us_reset_margin_minutes: int = 2
     # Seconds to wait after a bare "$us" stack read before sending "$us N".
     us_read_before_add_delay_sec: float = 2.0
@@ -421,8 +432,9 @@ class MacroConfig:
     def normalized_roll_command(self) -> str:
         return self.roll_command.strip().lstrip("$").lower() or "wa"
 
-    def us_batch(self) -> int:
-        return max(1, min(20, int(self.us_batch_size)))
+    def us_batch(self, stack: float) -> int:
+        """Rolls to ask for in one ``$us N`` with ``stack`` rolls stacked."""
+        return max(1, min(us_request_cap(stack), int(self.us_batch_size), int(stack)))
 
     def us_add_delay(self) -> float:
         return max(2.0, float(self.us_add_delay_sec))
@@ -541,7 +553,7 @@ class MacroConfig:
             humanize_roll_delay=bool(data.get("humanize_roll_delay", False)),
             roll_delay_jitter_sec=float(data.get("roll_delay_jitter_sec", 0.4)),
             claim_expire_sec=int(data.get("claim_expire_sec", 45)),
-            us_batch_size=int(data.get("us_batch_size", 20)),
+            us_batch_size=int(data.get("us_batch_size", US_MAX_REQUEST)),
             us_reset_margin_minutes=int(data.get("us_reset_margin_minutes", 2)),
             us_read_before_add_delay_sec=float(data.get("us_read_before_add_delay_sec", 2.0)),
             us_add_delay_sec=float(data.get("us_add_delay_sec", 5.0)),

@@ -45,12 +45,13 @@ the field simply comes back `None` and the rule downstream quietly stops firing.
 | `wishdm` | `$ov` | Private wishes. The wish-ping claim path keys on `wished_by`; if wishes are hidden from the channel, that path has nothing to match. |
 | `perstogglebutton` | `$ov` | Personal override of the server's `$togglebutton`. Claim method is correctly read per-roll now, but this predicts it *before* the first roll. |
 | `toggleletters` | `$ov` | Letters printed next to kakera/sphere buttons — changes what a button looks like to the button parser. |
+| `spheredm` | `$ov` | Off, claim messages no longer show the spheres earned from `$kt` floor 6, so Statistics misses them. The command answers "claim messages won't display anymore / will display again your spheres earned from $kt floor 6." |
 | `rollsleft` | `$ov` | Where the rolls-left message is drawn, which `roll_limit.py` parses. |
 | `togglesnipe` / `togglekakerasnipe` | `$settings` | Whether someone else can take our wish or kakera button, and on what delay — a timing input the reactor currently has no idea about. |
 | `hideinfodisable` | `$ov` | Emoji marker on disabled characters — would let a roll be recognised as disable-listed. |
 
 **Built** (`macro/preflight.py`): `setfooter`, `togglekakerarolls`, `wishdm`,
-`rollsleft` and `toggleletters` are compared with what the account's preset
+`rollsleft`, `toggleletters` and `spheredm` are compared with what the account's preset
 switches on. A setting that stops an enabled rule is *to fix*; one that merely
 differs is *worth knowing*, and an alt only ever gets the latter. Shown on
 Mudae › checks, as a box on Run, and once in the feed per connect. It reads
@@ -64,7 +65,8 @@ stored sheets and never sends a command. The other rows are not checked yet.
 by chaos key, halved again by perk 8). Nothing prices the *payout*:
 `mudae/constants.py`'s `KAKERA_INFO` carries labels and emoji only, and reaction
 order comes from the preset's user-chosen list. Everything needed to model the
-payout is already parsed and unused:
+payout is already parsed and unused (the formula, checked against the logs, is in
+[`MUDAE_LOGIC.md`](MUDAE_LOGIC.md) › *What a kakera button pays*):
 
 - `$bonus` — `kakera_button_bonus_pct`, `kakera_button_starwish_bonus_pct`,
   `rank_kakera_bonus_pct`, `kakera_earned_bonus_pct` (premium + server premium),

@@ -20,7 +20,8 @@ from mudae.parsers.utils import strip_markdown
 _CUSTOM_EMOJI_RE = re.compile(r"<a?:(\w+):\d+>")
 _KAKERA_C_RE = re.compile(r":kakeraC:", re.IGNORECASE)
 _ROLLS_HOUR_RE = re.compile(r"\+(\d+)\s+rolls?\s+this hour", re.IGNORECASE)
-_STORED_RE = re.compile(r"\+1\s+\$(oh|oc|oq|ot)\s+stored", re.IGNORECASE)
+# ``+2`` when shop perk 7 doubled the rewards.
+_STORED_RE = re.compile(r"\+(\d+)\s+\$(oh|oc|oq|ot)\s+stored", re.IGNORECASE)
 _SHOP5_OT_RE = re.compile(r"\(Shop\s*5\)\s*\+1\s+\$ot\s+stored", re.IGNORECASE)
 _LOOT_ONE_RE = re.compile(r"A\s+kakeraloot\s+spawned", re.IGNORECASE)
 _LOOT_N_RE = re.compile(r"(\d+)\s+kakeraloots?\s+spawned", re.IGNORECASE)
@@ -41,12 +42,12 @@ _WISH_SPAWN_RE = re.compile(
     re.IGNORECASE,
 )
 _STACKED_RE = re.compile(
-    r"\+([\d.]+)\s+rolls stacked",
+    r"\+([\d,.]+)\s+rolls stacked",
     re.IGNORECASE,
 )
-_LOOT_KA_RE = re.compile(r":morekakera:\s*\+(\d+)\s+kakera", re.IGNORECASE)
+_LOOT_KA_RE = re.compile(r":morekakera:\s*\+([\d,]+)\s+kakera", re.IGNORECASE)
 _WISHPROTECT_RE = re.compile(
-    r"\+(\d+)\s+LVL of wish protection",
+    r"\+([\d,]+)\s+LVL of wish protection",
     re.IGNORECASE,
 )
 _KA_PAYOUT_RE = re.compile(r"\+\s*[\d,]+\s*\(\$k\)", re.IGNORECASE)
@@ -164,8 +165,8 @@ def _classify_line(line: str, rewards: ChaosRewards) -> bool:
     if _KAKERA_C_RE.search(line):
         stored = _STORED_RE.search(line)
         if stored:
-            key = stored.group(1).lower()
-            rewards.minigames[key] = rewards.minigames.get(key, 0) + 1
+            key = stored.group(2).lower()
+            rewards.minigames[key] = rewards.minigames.get(key, 0) + int(stored.group(1))
             return True
         if _LOOT_ONE_RE.search(line):
             rewards.kakeraloots += 1
@@ -194,15 +195,15 @@ def _classify_line(line: str, rewards: ChaosRewards) -> bool:
         return False
     stacked = _STACKED_RE.search(line)
     if stacked:
-        rewards.kakeraloot_stacked = float(stacked.group(1))
+        rewards.kakeraloot_stacked = float(stacked.group(1).replace(",", ""))
         return True
     loot_ka = _LOOT_KA_RE.search(line)
     if loot_ka:
-        rewards.kakeraloot_kakera = int(loot_ka.group(1))
+        rewards.kakeraloot_kakera = int(loot_ka.group(1).replace(",", ""))
         return True
     wishprotect = _WISHPROTECT_RE.search(line)
     if wishprotect:
-        rewards.wish_protect_levels = int(wishprotect.group(1))
+        rewards.wish_protect_levels = int(wishprotect.group(1).replace(",", ""))
         return True
     if line.startswith(":") and ":" in line[1:]:
         rewards.loot_rows.append(line)

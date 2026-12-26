@@ -692,3 +692,44 @@ def test_chaos_rolls_rearm_the_stop_countdown():
 
 async def _noop_claim_best(records, claimed) -> None:
     return None
+
+
+def test_doubled_chaos_rewards_are_all_read():
+    """Shop perk 7: ``+2 $oh``, and loot kakera of 1,000 or more (live, Nov 2026)."""
+    content = (
+        "<:kakeraC:1>**user +276,066** ($k)\n"
+        "<:kakeraC:1>**+172** <:sp:1>\n"
+        "<:kakeraC:1>**+2 $oh stored!**\n"
+        "<:kakeraC:1>**+2 $oq stored!**\n"
+        "<:kakeraC:1>**20 kakeraloots** spawned!\n"
+        "\n"
+        "<:rollstack:1> **+1,016.5** rolls stacked (Stock: 10,658,513.8)\n"
+        "<:morekakera:1> **+2,917** kakera\n"
+        "<:wishprotect:1> **+1,006** LVL of wish protection!"
+    )
+    rewards = parse_chaos_rewards(content)
+    assert rewards.minigames == {"oh": 2, "oq": 2}
+    assert rewards.kakeraloots == 20
+    assert rewards.kakeraloot_stacked == 1016.5
+    assert rewards.kakeraloot_kakera == 2917
+    assert rewards.wish_protect_levels == 1006
+    assert rewards.unparsed == []
+
+
+def test_doubled_chaos_button_is_the_blue_one():
+    from mudae.buttons import is_doubled_chaos_button
+
+    assert is_doubled_chaos_button({"emoji": "kakeraC", "style": "primary"})
+    assert is_doubled_chaos_button({"emoji": "kakeraC", "style": 1})
+    assert not is_doubled_chaos_button({"emoji": "kakeraC", "style": "secondary"})
+    assert not is_doubled_chaos_button({"emoji": "kakeraC", "style": ""})
+    assert not is_doubled_chaos_button({"emoji": "kakeraY", "style": "primary"})
+
+
+def test_choice_keeps_the_button_style():
+    from macro.rule_eval import _make_button_choice
+
+    choice = _make_button_choice(
+        5, {"custom_id": "k", "emoji": "kakeraC", "kind": "kakera", "style": "primary"}
+    )
+    assert choice.style == "primary"

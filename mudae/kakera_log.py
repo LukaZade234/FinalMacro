@@ -226,6 +226,10 @@ def record_kakera_earning(
         "time": snapshot.created_at,
         "message_id": snapshot.message_id,
     }
+    # Shop perk 7 paid this chaos kakera twice over. Only written when true, so
+    # averages can tell a doubled payout from a high one.
+    if fields.get("chaos_doubled"):
+        entry["chaos_doubled"] = True
     event_log.append("kakera", entry)
     return entry
 

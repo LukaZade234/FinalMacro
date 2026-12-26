@@ -16,7 +16,7 @@ from macro.minigame_daily import (
     should_skip_playable_minigames,
     update_record_from_ohu,
 )
-from macro.minigame_util import minigame_use_batches
+from macro.minigame_util import MAX_MINIGAME_USES, minigame_use_batches
 from macro.oc_game import OcSphereGame
 from macro.oq_game import OqSphereGame
 from macro.ot_game import OtSphereGame
@@ -244,7 +244,7 @@ class PlayAllMinigames:
         batches = minigame_use_batches(total_uses)
         if len(batches) > 1:
             self._log(
-                f"play-all: ${name} {total_uses} exceeds max 10 — "
+                f"play-all: ${name} {total_uses} exceeds max {MAX_MINIGAME_USES} — "
                 f"splitting into {', '.join(str(b) for b in batches)}"
             )
         results: list[dict[str, Any]] = []

@@ -12,6 +12,12 @@ The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$w
 
 **Settings preflight check: built 2026-12-26** ([`PARSED_FIELDS.md`](PARSED_FIELDS.md) §A, `macro/preflight.py`). Mudae › checks, a warning box on Run, and a feed line at connect. Not checked yet: `displaykeys`, `perstogglebutton`, the snipe delays and `hideinfodisable`. **Recommended next: the kakera value model** (§B), the next behavioural use of `$bonus`.
 
+**Mudae updates of December 2026** — done 2026-12-26: minigames take up to 25 tries at once, `$us` up to 100 (`us_request_cap`), `$shop` perk 8's starwish share, the `:wlslot:` / 🌠 roll marker, and a preflight check for `$spheredm`. A 25-try minigame and a `$us` above 20 have not been seen live yet. Still open:
+
+- **`$mk` kakera can be free** (1 in 12, green background, only you can click it). Low priority; do it with `$mk` support.
+
+**Kakera value model** — formula found and checked 2026-12-26 (`MUDAE_LOGIC.md` › *What a kakera button pays*). Still to do: wire it in, and count kakera from `$kl` and chaos kakeraloots in Statistics.
+
 **Full daily autonomy** — ~~automatic `$kl`~~ shipped (preset › Expert › Kakera loots: once a day with the start-of-day steps before any rolling, or every hour after each roll session; never in `$us` mode). Minigames already auto-play at start and reset and skip exhausted games, and `$p`/`$daily` run on their own; anything else still manual should be listed before it is built. The **auto sphere/kakera investor** is blocked on one hand-typed invest exchange (command syntax and reply). Phase D and achievements only matter if multi-account or a leaderboard is actually wanted.
 
 ---

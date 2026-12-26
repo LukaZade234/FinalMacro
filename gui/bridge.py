@@ -2964,6 +2964,11 @@ class AppBridge(QObject):
         # ``amount``. Both land as one kakera event, which is what keeps the
         # Run page's session haul a single figure rather than a second line.
         amount = claim_kakera_amount(parsed.fields) if method == "claim" else None
+        if parsed.fields.get("kakera_type") == "kakeraC":
+            from mudae.chaos_capture import take_doubled_claim
+
+            if take_doubled_claim():
+                parsed.fields["chaos_doubled"] = True
         record_kakera_earning(
             snapshot, parsed.fields, earn_method=method, amount=amount
         )

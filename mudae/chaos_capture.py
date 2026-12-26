@@ -236,8 +236,14 @@ def begin_window(
     character_name: str,
     account_id: str | None = None,
     account_name: str | None = None,
+    button_style: str = "",
+    doubled: bool = False,
 ) -> None:
-    """Start capturing after a chaos kakera click. Flushes a still-open window."""
+    """Start capturing after a chaos kakera click. Flushes a still-open window.
+
+    ``doubled`` says the clicked button was a shop perk 7 double (blue). The
+    style is kept in the file too, so the two can be checked against payouts.
+    """
     global _open
     if _open is not None:
         close_open_window("next_chaos")
@@ -259,8 +265,23 @@ def begin_window(
             "channel_name": "",
             "clicked_at": stamp.isoformat(timespec="seconds"),
             "date_key": utc_date_key(stamp),
+            "button_style": str(button_style or ""),
+            "doubled": bool(doubled),
+            "_doubled_pending": bool(doubled),
             "messages": [],
         }
+
+
+def take_doubled_claim() -> bool:
+    """True once: for the first own chaos payout after a doubled click.
+
+    Later chaos payouts in the same window are free kakera on another
+    character, not the button that was clicked.
+    """
+    with _lock:
+        if _open is None:
+            return False
+        return bool(_open.pop("_doubled_pending", False))
 
 
 def close_open_window(reason: str) -> dict[str, Any] | None:

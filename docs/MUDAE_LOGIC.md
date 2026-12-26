@@ -469,6 +469,52 @@ again. Power regenerates 1% every 3 minutes. `$dk` snaps the bar to
 `$bonus.kakera_max_power` (fallback **155**). Most players have a **20h**
 `$dk` cooldown (`$bonus.dk_cooldown`; 10h only if the sheet says so).
 
+### What a kakera button pays
+
+Fitted 2026-12-26 on 1,974 of the main's single-colour clicks since 2026-11-11
+(all but 2 reproduced to the kakera). Not used by any rule yet.
+
+```
+base × key factor × (1 + $bk + shop 8) × (1 + starwish) × (1 + premium) × server bonus × event
+```
+
+| Colour | Base |
+| ------ | ---- |
+| Purple | 100 |
+| Blue / teal | 101–150 / 171–220 |
+| Green / yellow | 251–300 / 401–500 |
+| Orange / red | 701–800 / 1401–1500 |
+| Rainbow | 3001–3100 |
+| Chaos | steps of 100 from 800 (mean about 911, from our logs) + `$bonus.kakera_chaos_bonus` |
+| Light | the sum of `random_kakera` pieces, each at its own base (mean piece about 174) |
+| Dark | turns into one of the other 10 colours, about equally often (105 seen) |
+
+- **Key factor** — purple, red and rainbow only: ×1.75 from 50 keys, ×2.5 from
+  200, ×3.5 from 400. It does not apply to the pieces of a light kakera.
+- **`$bk`** is `kakera_button_bonus_pct`. Shop perk 8's `kakera_boost_pct` is
+  *added to it* on perk-8 buttons.
+- **Starwish** is `kakera_button_starwish_bonus_pct`, multiplied in. On perk-8
+  buttons of a wished, fully upgraded character that is **not** a starwish,
+  shop perk 8 also grants a share of it: 10% per level, 100% at level 10. Those
+  rolls carry `<:wlslot:…>` after the series, or 🌠 in the `$setfooter` footer,
+  and parse as `starwish_share`. The share itself is `$shop`'s
+  `perk8_starwish_share_pct`.
+- **Red and rainbow** add `kakera_red_rainbow_bonus` after the starwish step and
+  before premium.
+- **Server bonus** was ×2 on Key Server 0. Its sheets show +100% twice
+  (`$setkakerabonus` and server premium 3), but it only counts once.
+- **Shop perk 7** doubles everything a perk-7 chaos kakera gives, except
+  character spawns and the discount, and marks the button with a blue
+  background (Discord style `primary`). The macro logs it before the click and
+  stores `chaos_doubled` on the event. **Not confirmed live:** that the style
+  really is `primary`; `data/chaos_log.json` keeps `button_style` to check it.
+- **Events** multiply the final value. Christmas 2026 is +50% on kakera buttons,
+  25 December 08:00 to 29 December 08:00 (the owner's local time); `$dk` and
+  `$bku` are unaffected. No sheet shows it, so read the current rate off a
+  purple click, whose base never varies.
+
+Untested on the alts: the logs held no alt clicks to compare.
+
 ### Kakera reaction rules
 
 Source of truth for *what should be clicked*: this subsection, then
@@ -615,6 +661,35 @@ character is a soulmate. Keys are parsed off the roll embed and stored in
 Chaos keys do **not** change sphere clicks. They only cheapen kakera
 reactions (half power cost).
 
+### Key levels
+
+From Mudae's own help page (2026-12-26). Rolling a character you own raises its
+key level by 1. Rewards belong to the character and survive a divorce or trade.
+
+| Level | Reward |
+| ----- | ------ |
+| 1 (Bronze) | `$embedcolor` unlocked |
+| 2 | +10% kakera value |
+| 3 (Silver) | Teal and green kakera on this character are replaced by orange |
+| 4, 5 | +10% kakera value each |
+| 6 (Gold) | Rolling it earns its kakera value (`$bku`; 4,500 per 3 h before bonuses) |
+| 7, 8, 9 | +10% kakera value each |
+| 10 (Chaos) | Kakera buttons cost its owner half the power |
+| 11 and above | +5% kakera value each |
+
+**Base kakera value** (added before any other boost): +15 at levels 10 and 15;
++10 at 20, 25 and 30; +5 at 35, 40 … 60; +5 at 70, 80 … 300.
+
+**Second kakera button:** 25% chance from level 25, 50% from 100, 75% from 300,
+100% from 500.
+
+**Purple, red and rainbow pay more:** +75% at level 50, +75% more at 200, +100%
+more at 400 (×3.5 in all; matches the logs, see
+[What a kakera button pays](#what-a-kakera-button-pays)).
+
+Rolling 10 keys for a character yourself puts it on your **soulmate** list;
+`$mmy!` shows how many you rolled (soulkeys). `$moreinfokeys` has more.
+
 ---
 
 
@@ -624,10 +699,21 @@ reactions (half power cost).
 `$us` adds rolls from a stack. They are usable immediately and **wiped on
 the next rolls reset**. `$tu` shows them as `(+$N $us)`.
 
-Mudae caps each `$us N` add at 20. Sending another `$us N` too fast is
+Each `$us N` adds at most **20 + 1% of the stack, up to 100** (since December
+2026; it was 20). A bigger `N` is accepted, but only 100 are added. Sending another `$us N` too fast is
 ignored, so the macro waits for a tick reaction (or `$tu`) before adding
 more. It also refuses to add near the hourly reset (`us_reset_margin_minutes`,
 default 2) so a reset does not throw the stack away.
+
+**How many the macro asks for** (`RollCycleEngine._us_request`): the preset's
+"most rolls per `$us`" (`us_batch_size`, default 100), Mudae's cap for the
+current stack, what the session roll cap still allows, and, above 20, what fits
+before the rolls reset at 4 s a roll, whichever is smallest. A power or key-limit
+pause can still leave up to 99 added rolls to be wiped at the reset. The
+force-divorce hunt asks for the same amount. A claim in the middle of a batch
+starts the next cycle on the spot (divorce, then the rest of the batch hunts for
+it); after the last cycle the rest of the batch is rolled out normally. If a roll
+goes unanswered, the hunt asks `$tu` what is left and finishes that first.
 
 **Macro:** a separate `$us` mode in `RollCycleEngine` that reads the stack,
 adds batches, then rolls them down. Kakera on `$us` rolls can follow the
@@ -874,7 +960,12 @@ levels; perks 6–10 are a single unlock.** At level 0 a perk does nothing.
 | 7 | 1 | Kakera buttons can become **chaos kakera** on a roll of it (1% per kakera, not red/light/dark/rainbow) | — |
 | 8 | 1 | Spawns **4 kakera buttons** (no purple) at half power on the day's first roll, yours only. Discount covers the day's first 40 clicks; after 40, perk-5 spheres on those buttons are **doubled** | — |
 | 9 | 1 | A **sphere button** on the day's first roll of it; 1/7 per click gives a `$oq`. Up to 10 spheres a day, yours only | — |
-| 10 | 1 | The day's first `$oh` gives **+4 spheres** and +0.5% chance of a `$oq` | — |
+| 10 | 1 | The day's first `$oh` gives **+20 spheres** and +1% chance of a `$oq`, **per character**, less as more are invested (below) | — |
+
+**Perk 10 shrinks with the number of characters invested in it.** Spheres per
+character: 20, then 8 after 100 characters, 4 after 200 and 2 after 300.
+`$oq` chance per character: 1%, then 0.5% after 100 and 0 after 500. A `$op`
+page shows the rate that applies now, so a "+2" page means 300 or more.
 
 **Costs.** Each level of perks 1–5 costs **200, 400, 600, 800, 1000** and then
 **2000** for the sixth — 5,000 to max one. Perks 6–10 cost **1000** each to
@@ -2368,7 +2459,8 @@ drops those component types, so `mudae/serialization.py` keeps the raw
 payload and flattens every `content` field before parsing.
 
 Ten perks, levels 0–10 (`[MAX]` = 10). Continuation lines without a level
-tag belong to the previous perk (OP6 omega-key chance, OP9 sphere-value %).
+tag belong to the previous perk (OP6 omega-key chance, OP8 starwish share,
+OP9 sphere-value %).
 Stored on the channel profile like `$bonus`, but **keyed by account id**
 (`channel.shop_by_account`, `gui/sheet_store.py`) because both sheets describe
 the connected account, not the server — storing one per channel let a second
@@ -2383,6 +2475,7 @@ flagged `inferred`. Read-only — do not send `$shoprefund`.
 | `perk9_click_max`          | int  | Daily cap `10 + extra` (wired)           |
 | `perk9_sphere_value_pct`   | %    | p9calc `shop9_bonus` (10% per OP9 level) |
 | `perk2_megasphere_rewards` | int  | Megasphere planner                       |
+| `perk8_starwish_share_pct` | %    | Kakera value model (missing on sheets read before the update) |
 | `perks`                    | dict | Full OP1–OP10 current/next values        |
 
 

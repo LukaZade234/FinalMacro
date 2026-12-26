@@ -1045,6 +1045,99 @@ def test_usable_us_rolls_are_spent_before_the_stack_is_topped_up():
     ]
 
 
+def test_a_big_batch_runs_the_next_cycle_on_its_leftover_rolls():
+    """One ``$us 100``: claimed at roll 10, divorced again at once, claimed at
+    roll 30 on the last slot, and the other 70 are still rolled."""
+    from mudae.types import ParseResult
+
+    served_at: list[tuple[str, int]] = []
+
+    class _Actions(_HuntActions):
+        async def send_command(self, command, *, prefix=None):
+            if command.startswith("forcedivorce"):
+                served_at.append(("divorce", self.rolls_served))
+            return await super().send_command(command, prefix=prefix)
+
+        async def wait_for_roll(self, *, roll_command, timeout=20.0):
+            snapshot, parsed = await super().wait_for_roll(roll_command=roll_command)
+            if self.rolls_served in (10, 30):
+                parsed = ParseResult(
+                    kind=MessageKind.ROLL, summary="$roll",
+                    fields={"character_name": "Lucy", "can_claim": True, "claimed": False},
+                )
+            return snapshot, parsed
+
+    actions = _Actions(stacked=9_000.0, ticks=[True, True])
+    actions._prompt, actions._result = _prompt_reply(), _result_reply("success")
+    engine, state = _hunting_engine(actions)
+    state.set_rolls_reset(40)
+    state.next_claim_reset_minutes = 50
+    state.rt_available = True
+    real_handler = engine._make_post_roll_handler
+
+    def _handler():
+        handler = real_handler()
+
+        async def claim_record(record, *, reason="", allow_rt=False):
+            if state.claim_available:
+                state.claim_available = False
+            else:
+                state.rt_available = False
+            served_at.append(("claim", actions.rolls_served))
+            engine._note_claim_payout("Lucy", {"kakera": 1, "spheres": 0})
+            return True
+
+        handler.claim_record = claim_record
+        return handler
+
+    engine._make_post_roll_handler = _handler
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        claimed = asyncio.run(engine._force_divorce_us_hunt([], 0))
+
+    assert claimed is True
+    assert served_at == [("claim", 10), ("divorce", 10), ("claim", 30)]
+    assert actions.rolls_served == 100
+    assert [c for c in actions.sent if c.startswith("$us ")] == ["$us 100"]
+
+
+def test_the_hunt_adds_no_more_than_the_preset_allows():
+    actions = _HuntActions(stacked=9_000.0, ticks=[True])
+    engine, state = _hunting_engine(actions)
+    engine._config.us_batch_size = 40
+    state.set_rolls_reset(40)
+    engine._stop.clear()
+
+    async def _roll_batch(cmd, count, records, index, **_k):
+        return count, True, None
+
+    engine._roll_us_batch = _roll_batch
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        asyncio.run(engine._force_divorce_us_hunt([], 0))
+    assert [c for c in actions.sent if c.startswith("$us ")] == ["$us 40"]
+
+
+def test_a_batch_that_breaks_off_is_finished_before_more_are_added():
+    """One unanswered roll must not strand the rest of a ``$us 100``."""
+    actions = _HuntActions(stacked=100.0, ticks=[True], tu_us_bonus=[15])
+    engine, state = _hunting_engine(actions)
+    state.set_rolls_reset(40)
+    engine._config.us_batch_size = 100
+    counts: list[int] = []
+
+    async def _roll_batch(cmd, count, records, index, **_k):
+        counts.append(count)
+        return (5, False, None) if len(counts) == 1 else (count, len(counts) == 2, None)
+
+    engine._roll_us_batch = _roll_batch
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        claimed = asyncio.run(engine._force_divorce_us_hunt([], 0))
+    assert claimed is True and actions.tu_calls == 1
+    assert counts == [21, 15]
+    assert [c for c in actions.sent if c.startswith("$us ")] == ["$us 21"]
+
+
 def test_the_usable_bonus_alone_can_close_the_hunt():
     """Claiming off the already-usable rolls never touches the stack at all."""
     actions = _HuntActions(stacked=40.0)

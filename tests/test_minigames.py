@@ -56,15 +56,15 @@ def test_minigame_command_multiplier():
     assert minigame_command("oh", 7) == "oh 7"
     assert minigame_command("oc", 4) == "oc 4"
     assert minigame_command("oq", 0) == "oq"
-    assert minigame_command("oq", 11) == "oq 10"
+    assert minigame_command("oq", 26) == "oq 25"
 
 
 def test_minigame_use_batches():
     assert minigame_use_batches(0) == []
     assert minigame_use_batches(7) == [7]
-    assert minigame_use_batches(10) == [10]
-    assert minigame_use_batches(11) == [10, 1]
-    assert minigame_use_batches(23) == [10, 10, 3]
+    assert minigame_use_batches(25) == [25]
+    assert minigame_use_batches(26) == [25, 1]
+    assert minigame_use_batches(53) == [25, 25, 3]
 
 
 def test_parse_minigame_availability_per_game_stored():
@@ -225,7 +225,7 @@ def test_play_all_orders_oh_oc_oq_and_adds_invested_oq(monkeypatch):
     result = asyncio.run(runner.play(prefix="$"))
 
     assert actions.sent == [("ohu", "$")]
-    assert sent == ["oh:7:$", "oc:7:$", "oq:10:$", "oq:1:$", "ot:4:$"]
+    assert sent == ["oh:7:$", "oc:7:$", "oq:11:$", "ot:4:$"]
     assert result["availability"]["oq_total"] == 11
     assert result["availability"]["oc_total"] == 7
     assert result["availability"]["ot_total"] == 4

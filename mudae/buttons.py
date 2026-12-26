@@ -197,6 +197,18 @@ def is_kakera_button(btn: dict[str, Any]) -> bool:
     )
 
 
+def is_doubled_chaos_button(btn: dict[str, Any]) -> bool:
+    """A chaos kakera that will pay double (shop perk 7): blue background.
+
+    Mudae's sheet says the doubled ones are "indicated with a blue background",
+    which is Discord's ``primary`` style; ordinary kakera are ``secondary``.
+    """
+    return (
+        button_emoji_name(btn) == "kakeraC"
+        and normalize_button_style(btn.get("style")) == "primary"
+    )
+
+
 def is_sphere_button(btn: dict[str, Any]) -> bool:
     if btn.get("kind") == "sphere":
         return True

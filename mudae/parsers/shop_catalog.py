@@ -89,6 +89,18 @@ def format_perk_display(number: str, perk: dict[str, Any]) -> str:
             pct=True,
         )
         return f"{prefix} · wish {wish} · Ω {omega}"
+    if number == "8" and perk.get("starwish_share_pct") is not None:
+        boost = _arrow(
+            _fmt_pct(perk.get("kakera_boost_pct")),
+            perk.get("next_kakera_boost_pct"),
+            pct=True,
+        )
+        share = _arrow(
+            _fmt_pct(perk.get("starwish_share_pct")),
+            perk.get("next_starwish_share_pct"),
+            pct=True,
+        )
+        return f"{prefix} · {boost} · {share} of starwish"
     if number == "2":
         rewards = _arrow(
             _fmt_num(perk.get("megasphere_rewards")),

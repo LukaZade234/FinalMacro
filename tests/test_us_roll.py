@@ -910,7 +910,8 @@ def test_us_mode_keep_draining_roll_cap_still_stops():
 
     _run_us(engine)
 
-    assert actions.us_adds() == ["us 20"]
+    # Only what the cap still allows: the rest would be wiped unspent.
+    assert actions.us_adds() == ["us 2"]
     assert len(actions.roll_commands()) == 2
     assert any("roll limit" in entry.text for entry in state.activity_log)
 
@@ -982,3 +983,52 @@ def test_us_mode_manual_ignores_closed_schedule_window():
     assert actions.us_adds() == ["us 5"]
     assert len(actions.roll_commands()) == 5
     assert not any("schedule window" in entry.text for entry in state.activity_log)
+
+
+def test_us_request_cap_grows_with_the_stack():
+    from macro.config import us_request_cap
+
+    assert [us_request_cap(n) for n in (0, 99, 100, 1_050, 7_999, 8_000, 10_000_000)] == [
+        20, 20, 21, 30, 99, 100, 100,
+    ]
+
+
+def test_us_mode_adds_100_from_a_big_stack():
+    actions = _FakeActions(
+        tu_script=[_tu(0, 30), _tu(0, 30, us_bonus=100)],
+        roll_script=[_roll(i) for i in range(1, 101)],
+        stack_script=[_us_stack(9_000)],
+    )
+    engine, _ = _make_engine(
+        actions, us_stop_after_rolls_enabled=True, us_stop_after_rolls=100
+    )
+    engine._us_stop = UsModeStopOptions(stop_after_rolls_enabled=True, stop_after_rolls=100)
+    _run_us(engine)
+    assert actions.us_adds() == ["us 100"]
+    assert len(actions.roll_commands()) == 100
+
+
+def test_us_request_respects_session_cap_reset_and_preset():
+    engine, state = _make_engine(_FakeActions([], []))
+    state.set_rolls_reset(30)
+    engine._us_rolls_done = 0
+    engine._us_stop = UsModeStopOptions()
+    assert engine._us_request(9_000) == 100
+    assert engine._us_request(35) == 20
+    assert engine._us_request(7) == 7
+    # About 4 minutes left: only what can be rolled before the wipe.
+    state.set_rolls_reset(5)
+    assert 40 <= engine._us_request(9_000) <= 75
+    state.set_rolls_reset(1)
+    assert engine._us_request(9_000) == 20
+    state.rolls_reset_at = ""
+    assert engine._us_request(9_000) == 20
+    state.set_rolls_reset(30)
+    engine._us_stop = UsModeStopOptions(stop_after_rolls_enabled=True, stop_after_rolls=1000)
+    engine._us_rolls_done = 970
+    assert engine._us_request(9_000) == 30
+
+    engine, state = _make_engine(_FakeActions([], []), us_batch_size=20)
+    state.set_rolls_reset(30)
+    engine._us_rolls_done = 0
+    assert engine._us_request(9_000) == 20
