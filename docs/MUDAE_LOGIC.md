@@ -1997,6 +1997,28 @@ character (main colour list, full click cost, does not use the 40). A lone
 `🟢` is perk 6, not this. Without a footer the roll is treated as a normal
 character.
 
+**Smart kakera** (`macro/smart_kakera.py`, Presets › Kakera, off by default)
+replaces the colour lists, perk-8 budget, power reserve and low-power override
+while it is on. They stay saved.
+
+- Every button is valued with `kakera_value.expected_value` for its own roll, at
+  the event and premium the payouts show. A doubled chaos counts twice, and
+  chaos gets 8% more for the free kakera it goes on to give.
+- **Power has a price per 1%**: the last 4 days' buttons scaled to 72 hours,
+  against the bar, regeneration and `$dk` of those 72 hours, less what the
+  perk-8 clicks will need. A normal button is clicked when it earns more per 1%.
+  Within 3% of the price, it is clicked while the bar is ahead of a straight
+  line down to the next `$dk`.
+- **Perk-8 clicks** use a table like perk 9's: buttons still to come today (from
+  `$ohu8`'s pool and the rolls normally made in the hours left) against clicks
+  left. A button is clicked when it is worth more than saving the click.
+- The plan is remade every 30 minutes, and whenever the history has grown by a
+  quarter. Until an account has shown 50 buttons, typical colour rates fill in.
+- Without `$bonus` nothing can be valued, so the colour lists are used. Without
+  perk 8 or `$shop`, those parts do nothing.
+- What it leaves for power or a perk-8 click goes to the alts. "Never click"
+  colours do not. `$us` keeps its skip and its colour list.
+
 **Power /** `$dk` **reserve** (`macro/perk8_power.py`) is optional on the perk-8
 budget panel. Off keeps the old click and `$dk` rules. On keeps enough bar
 

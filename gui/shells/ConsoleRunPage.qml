@@ -496,7 +496,7 @@ Item {
                     ConsoleRailBlock {
                         Layout.fillWidth: true
                         Layout.preferredHeight: implicitHeight
-                        title: "smart saver"
+                        title: run.saverTitle
                         rows: run.powerSaveRows
                         collapsible: run.powerSaveOn
                         collapsed: !run.powerSaveOn || page.saverFolded

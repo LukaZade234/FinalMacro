@@ -276,6 +276,7 @@ Item {
         Perk8PowerSaveStatus {
             Layout.fillWidth: true
             status: runRoot.runSummary.power_save || null
+            smart: runRoot.runSummary.smart_kakera || null
         }
 
         Perk9AdaptiveStatus {

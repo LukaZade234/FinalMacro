@@ -21,6 +21,7 @@ from macro.perk8_daily import (
     apply_cached_perk8,
     load_perk8_record,
     mark_perk8_exhausted,
+    parse_iso,
     refresh_exhausted_if_refill_passed,
     save_perk8_record,
     should_query_ohu8_on_refill,
@@ -184,12 +185,16 @@ class Perk8Runtime:
 
     @property
     def budget_mode(self) -> bool:
-        return bool(self._ctx.config.kakera_reaction.perk_8_budget_mode)
+        return bool(self._ctx.config.kakera_reaction.in_force().perk_8_budget_mode)
 
     def apply_mode(self, mode: Perk8PriorityMode, record: Perk8DailyRecord) -> None:
         state = self._ctx.state
         if record.last_click_max is not None:
             state.perk8_click_max = record.last_click_max
+        state.perk8_roll_pool = record.last_roll_pool
+        read_at = parse_iso(record.updated_at)
+        state.perk8_rolled_today = record.last_rolled
+        state.perk8_rolled_day = read_at.date().isoformat() if read_at else ""
         if record.last_clicked is not None:
             state.rollover_kakera_budget_if_needed()
             state.kakera_clicks_today = merge_kakera_click_count(

@@ -354,7 +354,7 @@ Item {
                 BoxedBox {
                     Layout.fillWidth: true
                     Layout.preferredHeight: folded ? 22 : (saverCol.implicitHeight + 28)
-                    caption: "Smart saver"
+                    caption: run.saverTitle
                     readonly property bool folded: !run.powerSaveOn || page.saverFolded
                     collapsible: run.powerSaveOn
                     collapsed: folded
@@ -374,6 +374,7 @@ Item {
                                 label: modelData.label
                                 value: modelData.value
                                 tone: modelData.tone || ""
+                                icons: modelData.icons || []
                             }
                         }
                     }

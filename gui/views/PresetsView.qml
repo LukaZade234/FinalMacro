@@ -25,6 +25,8 @@ Item {
         "Rolling", "Claims", "Kakera", "Spheres", "$us", "Expert"
     ]
 
+    readonly property bool smartKakera: !!(rules.kakera_reaction && rules.kakera_reaction.smart)
+
     readonly property var kakeraOptions: [
         { id: "kakeraP", label: "Purple",  color: "#9d7cd8", icon: "../assets/kakera/KakeraP.png"  },
         { id: "kakera",  label: "Blue",    color: "#7aa2f7", icon: "../assets/kakera/Kakera.png"   },
@@ -537,13 +539,55 @@ Item {
                         Layout.fillWidth: true
                         title: "Kakera reaction"
                         subtitle: (rules.kakera_reaction && rules.kakera_reaction.enabled)
-                            ? "Click kakera buttons on rolls that pass these filters."
+                            ? (presetsRoot.smartKakera ? "Kakera buttons are clicked by what they are worth."
+                                : "Click kakera buttons on rolls that pass these filters.")
                             : "Kakera buttons will not be clicked."
                         enabled_: rules.kakera_reaction ? rules.kakera_reaction.enabled : false
                         onEnabledToggled: function(value) { patch("kakera_reaction", "enabled", value) }
 
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Label {
+                                    text: "Smart kakera"
+                                    color: Theme.fgPrimary
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: "Clicks by what each button is worth, and saves power and perk-8 clicks for better ones when enough rolls are still coming. Replaces the colour lists, perk-8 budget and power saving, which come back when it is off."
+                                    color: Theme.fgMuted
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            ThemedSwitch {
+                                checked: presetsRoot.smartKakera
+                                onToggled: patch("kakera_reaction", "smart", checked)
+                            }
+                        }
+
+                        SmartKakeraPanel {
+                            Layout.fillWidth: true
+                            visible: presetsRoot.smartKakera
+                            rules: presetsRoot.rules.kakera_reaction || ({})
+                            kakeraOptions: presetsRoot.kakeraOptions
+                            presetId: presetsRoot.editingPresetId
+                            onFieldChanged: function(key, value) {
+                                presetsRoot.patch("kakera_reaction", key, value)
+                            }
+                        }
+
                         ColorChipPicker {
                             Layout.fillWidth: true
+                            visible: !presetsRoot.smartKakera
                             title: "Kakera colors (none = any)"
                             options: kakeraOptions
                             selected: rules.kakera_reaction ? (rules.kakera_reaction.types_allowed || []) : []
@@ -554,6 +598,7 @@ Item {
 
                         ThemedCheckBox {
                             Layout.fillWidth: true
+                            visible: !presetsRoot.smartKakera
                             text: "Use $dk when reaction power runs out"
                             checked: rules.kakera_reaction ? !!rules.kakera_reaction.auto_use_dk : false
                             onToggled: patch("kakera_reaction", "auto_use_dk", checked)
@@ -561,6 +606,7 @@ Item {
 
                         ThemedCheckBox {
                             Layout.fillWidth: true
+                            visible: !presetsRoot.smartKakera
                             text: "Require chaos key"
                             checked: rules.kakera_reaction ? !!rules.kakera_reaction.require_chaos_key : false
                             onToggled: patch("kakera_reaction", "require_chaos_key", checked)
@@ -568,7 +614,7 @@ Item {
 
                         ColorChipPicker {
                             Layout.fillWidth: true
-                            visible: rules.kakera_reaction && !!rules.kakera_reaction.require_chaos_key
+                            visible: !presetsRoot.smartKakera && !!(rules.kakera_reaction && rules.kakera_reaction.require_chaos_key)
                             title: "Ignore chaos key requirement for"
                             options: kakeraOptions
                             selected: rules.kakera_reaction
@@ -581,6 +627,7 @@ Item {
 
                         RowLayout {
                             Layout.fillWidth: true
+                            visible: !presetsRoot.smartKakera
                             spacing: 8
 
                             Label {
@@ -598,7 +645,7 @@ Item {
 
                         KakeraAdvancedPanel {
                             Layout.fillWidth: true
-                            visible: presetsRoot.showAdvancedKakera
+                            visible: !presetsRoot.smartKakera && presetsRoot.showAdvancedKakera
                             rules: presetsRoot.rules
                             kakeraOptions: presetsRoot.kakeraOptions
                             onPatch: function(block, key, value) {

@@ -690,7 +690,7 @@ Item {
 
                         PanelFoldHeader {
                             width: saverCol.width
-                            title: "Smart saver"
+                            title: run.saverTitle
                             on: run.powerSaveOn
                             collapsed: page.saverFolded
                             onToggled: page.saverFolded = !page.saverFolded
@@ -720,6 +720,12 @@ Item {
                                     font.family: Theme.monoFamily
                                     font.pixelSize: Theme.sizeBody
                                     font.weight: Font.DemiBold
+                                }
+
+                                KakeraIcons {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    colours: modelData.icons || []
                                 }
                             }
                         }

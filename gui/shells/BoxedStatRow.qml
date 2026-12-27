@@ -1,6 +1,7 @@
 import QtQuick
 
 import gui 1.0
+import "../components"
 
 /*
     One `label ......... value` line inside a Boxed panel, with an optional
@@ -14,6 +15,7 @@ Item {
     property string tone: ""             // "" | accent | good | bad
     property real fraction: -1           // < 0 hides the meter
     property int meterCells: 14
+    property var icons: []               // kakera shown in place of a value
 
     implicitHeight: 21
 
@@ -49,6 +51,12 @@ Item {
                         : Theme.line
                 }
             }
+        }
+
+        KakeraIcons {
+            anchors.verticalCenter: parent.verticalCenter
+            colours: row.icons
+            size: 14
         }
 
         Text {

@@ -424,8 +424,8 @@ Item {
 
                 // -- perk 8, condensed ------------------------------------------
                 QuietSection {
-                    title: "Smart saver"
-                    status: page.saver ? (run.powerSaveOn ? "on" : "off") : ""
+                    title: run.saverTitle
+                    status: (page.saver || run.smartKakeraOn) ? (run.powerSaveOn ? "on" : "off") : ""
                     statusGood: run.powerSaveOn
                     Layout.fillWidth: true
 
@@ -439,8 +439,21 @@ Item {
 
                     Label {
                         Layout.fillWidth: true
-                        visible: run.powerSaveOn
+                        visible: run.powerSaveOn && !run.smartKakeraOn
                         text: page.saverLead() + " · can spend " + page.spendText()
+                        color: Theme.dim
+                        font.pixelSize: Theme.sizeSmall
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: run.smartKakeraOn
+                        text: !run.smartKakera || !run.smartKakera.ready
+                            ? "Using the colour lists until $bonus is read."
+                            : "Clicks rolls worth " + run.compact(run.smartKakera.need) + " or more"
+                                + (run.smartKakera.need_perk8 !== null
+                                    ? ", " + run.compact(run.smartKakera.need_perk8) + " on perk 8" : "") + "."
                         color: Theme.dim
                         font.pixelSize: Theme.sizeSmall
                         wrapMode: Text.WordWrap

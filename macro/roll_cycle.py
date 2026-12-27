@@ -209,6 +209,9 @@ class RollCycleEngine:
         # power (``AltKakera.main_power_short``). Set by the bridge while
         # alts run; None leaves the solo path unchanged.
         self.kakera_power_short: Any = None
+        # Prices this account's kakera (macro/smart_kakera.py). Set by the
+        # bridge; it counts rolls whether or not the preset uses it.
+        self.smart_kakera: Any = None
         # Multi-account: awaited once per hourly session, after the main's own
         # $tu and before its first roll, so each alt's $tu (power, claim) is
         # fresh for the batch. Set by the bridge while alts run.
@@ -1347,7 +1350,7 @@ class RollCycleEngine:
         on_exhausted = None
         on_progress = None
         on_timeout = None
-        if self._config.kakera_reaction.perk_8_budget_mode:
+        if self._config.kakera_reaction.in_force().perk_8_budget_mode:
             on_exhausted = self._mark_perk8_exhausted
             on_progress = self._persist_perk8_click_progress
             on_timeout = self._resync_perk8_after_kakera_timeout
@@ -1364,6 +1367,7 @@ class RollCycleEngine:
             on_keys=self._notify_keys,
             claim_gate=self._claim_gate(),
             on_power_short=self.kakera_power_short,
+            smart=self.smart_kakera,
         )
 
     def _get_daily_resets(self) -> dict[str, Any]:
@@ -2229,6 +2233,8 @@ class RollCycleEngine:
             rolled_at=time.monotonic(),
         )
         session_records.append(record)
+        if self.smart_kakera is not None:
+            self.smart_kakera.record(fields, self._state)
 
         if fields.get("keys") or fields.get("omega_keys"):
             from mudae.key_log import record_roll_key_events

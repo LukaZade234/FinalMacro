@@ -32,6 +32,7 @@ class Perk8DailyRecord:
     last_clicked: int | None = None
     last_click_max: int | None = None
     last_roll_pool: int | None = None
+    last_rolled: int | None = None
     updated_at: str = ""
 
     @classmethod
@@ -45,6 +46,7 @@ class Perk8DailyRecord:
             last_clicked=_coerce_int(data.get("last_clicked")),
             last_click_max=_coerce_int(data.get("last_click_max")),
             last_roll_pool=_coerce_int(data.get("last_roll_pool")),
+            last_rolled=_coerce_int(data.get("last_rolled")),
             updated_at=str(data.get("updated_at") or ""),
         )
 
@@ -56,6 +58,7 @@ class Perk8DailyRecord:
             "last_clicked": self.last_clicked,
             "last_click_max": self.last_click_max,
             "last_roll_pool": self.last_roll_pool,
+            "last_rolled": self.last_rolled,
             "updated_at": self.updated_at,
         }
 
@@ -280,6 +283,7 @@ def update_record_from_ohu8(
     record.last_clicked = clicked
     record.last_click_max = click_max
     record.last_roll_pool = roll_pool
+    record.last_rolled = _coerce_int(fields.get("perk8_rolled_today"))
     record.updated_at = _iso(now)
     if refill_minutes is not None:
         record.last_refill_minutes = refill_minutes
@@ -341,6 +345,9 @@ def apply_record_to_state(state: Any, record: Perk8DailyRecord, *, now: dt.datet
         return
 
     updated = parse_iso(record.updated_at)
+    state.perk8_roll_pool = record.last_roll_pool
+    state.perk8_rolled_today = record.last_rolled
+    state.perk8_rolled_day = utc_date_key(updated) if updated is not None else ""
     refill_at = parse_iso(record.refill_at)
     new_day = bool(
         (updated is not None and mudae_daily_date(updated) < mudae_daily_date(now))

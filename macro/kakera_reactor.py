@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from macro.actions import DiscordActions, is_kakera_outcome_message, normalize_kakera_outcome
@@ -34,7 +34,9 @@ from macro.reaction_power import (
 )
 from macro.rule_eval import (
     ButtonChoice,
+    ReactionDecision,
     _has_chaos_key,
+    _make_button_choice,
     counts_toward_perk8_budget,
     passes_kakera_reaction,
     perk8_click_budget,
@@ -42,6 +44,7 @@ from macro.rule_eval import (
     perk8_mode_from_state,
     slice_kakera_budget_candidates,
 )
+from macro.smart_kakera import SmartKakera, explain
 from macro.state import AccountState
 from mudae.buttons import is_claim_button, is_doubled_chaos_button, is_kakera_button
 from mudae.chaos_capture import arm_idle_watch, begin_window, bind_notify, close_open_window
@@ -125,6 +128,8 @@ class KakeraReactor:
     # ``fields["buttons"]`` only holds buttons this account has not taken.
     # Must not block.
     on_power_short: Callable[[int, dict[str, Any]], None] | None = None
+    # Prices the buttons when the preset uses smart kakera.
+    smart: SmartKakera | None = None
 
     def __post_init__(self) -> None:
         self._last_outcome_snapshot: MudaeMessageSnapshot | None = None
@@ -143,7 +148,7 @@ class KakeraReactor:
         rules: KakeraReactionRules | None = None,
     ) -> int:
         """React to one parsed roll. Returns number of buttons clicked."""
-        rules = rules if rules is not None else self.config.kakera_reaction
+        rules = self._in_force(rules)
         self._drain_stale_kakera_outcomes()
         character = fields.get("character_name") or "?"
         self._react_character = character
@@ -156,7 +161,7 @@ class KakeraReactor:
         if not decision.should_click:
             if rules.enabled:
                 self._debug(f"kakera skip {character}: {decision.reason}")
-                if hands_off_to_alts(decision.reason):
+                if decision.held_back or hands_off_to_alts(decision.reason):
                     self._report_power_short(message_id)
             return 0
 
@@ -174,7 +179,7 @@ class KakeraReactor:
         if (
             rules.perk_8_budget_mode
             and perk8_budget_applies(mode)
-            and not perk8_is_saving(self.state, rules)
+            and self.state.remaining_kakera_budget(budget) <= 0
             and self.on_perk8_exhausted
         ):
             self.on_perk8_exhausted()
@@ -292,6 +297,35 @@ class KakeraReactor:
         except Exception as exc:  # noqa: BLE001 - an alt problem must not stop the main
             self.log(f"Alts: kakera hand-off failed ({exc})")
 
+    def _in_force(self, rules: KakeraReactionRules | None = None) -> KakeraReactionRules:
+        """The rules to follow now. Smart kakera needs ``$bonus``; until it is
+        read, the colour lists it replaces are used."""
+        rules = rules if rules is not None else self.config.kakera_reaction
+        if not rules.smart:
+            return rules
+        if self.smart is not None and self.smart.ready:
+            return rules.in_force()
+        return replace(rules, smart=False)
+
+    def _smart_decision(
+        self, fields: dict[str, Any], rules: KakeraReactionRules, message_id: int
+    ) -> ReactionDecision:
+        verdicts = self.smart.judge(fields, self.state, rules) if self.smart else None
+        if not verdicts:
+            return ReactionDecision(reason="no kakera buttons")
+        # Colours never to click are not left for power, so alts don't get them.
+        self._react_taken |= {
+            str(v.button.get("custom_id") or "") for v in verdicts if v.why == "never"
+        }
+        reason = explain(verdicts)
+        if any(v.cost > 0 for v in verdicts):
+            self.log(f"kakera: {self._react_character} · {reason}")
+        return ReactionDecision(
+            buttons=[_make_button_choice(message_id, v.button) for v in verdicts if v.take],
+            reason=reason,
+            held_back=any(v.for_power for v in verdicts),
+        )
+
     async def _resolve_decision(
         self,
         fields: dict[str, Any],
@@ -300,6 +334,8 @@ class KakeraReactor:
         character: str,
         roll_index: int = 0,
     ):
+        if rules.enabled and rules.smart:
+            return self._smart_decision(fields, rules, message_id)
         decision = passes_kakera_reaction(
             fields,
             rules,
@@ -544,7 +580,7 @@ class KakeraReactor:
         reason: str = "low power",
         perk8: bool = False,
     ) -> bool:
-        rules = self.config.kakera_reaction
+        rules = self._in_force()
         if not rules.auto_use_dk or not has_dk_available(self.state):
             if rules.auto_use_dk:
                 self.log(f"$dk: none available — cannot refill for {character}")
@@ -979,7 +1015,7 @@ class KakeraReactor:
                 cost=0.0,
                 character=character,
                 roll_index=0,
-                rules=self.config.kakera_reaction,
+                rules=self._in_force(),
                 perk8=False,
                 handle_spawns=False,
             )

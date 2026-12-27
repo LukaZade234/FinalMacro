@@ -97,6 +97,8 @@ _UPDATE_STARTUP_DELAY_MS = 4000
 _SETTINGS_RELOAD_DEBOUNCE_MS = 400
 _STATS_RELOAD_DEBOUNCE_MS = 800
 _RUN_SUMMARY_THROTTLE_MS = 1000
+# How long smart kakera keeps the event and premium it read off the payouts.
+_SMART_RATES_SEC = 600.0
 # Between two different Mudae commands in one fetch (MUDAE_LOGIC.md › Spacing commands).
 _LIST_COMMAND_GAP_SEC = 1.0
 
@@ -268,6 +270,18 @@ class AppBridge(QObject):
         self._alt_ledger = AltLedger()
         # The alt a temporary-connection sheet fetch is for (Alts › Sheets).
         self._scope_fetch_alt = ""
+        from macro.kakera_history import DEFAULT_PATH as KAKERA_HISTORY_PATH
+        from macro.kakera_history import KakeraHistory
+        from macro.smart_kakera import SmartKakera
+
+        self._kakera_history = KakeraHistory(KAKERA_HISTORY_PATH)
+        self._smart_bonuses_cache: tuple[Any, float, Any] | None = None
+        # One prices the macro's rolls, the other the preset being looked at.
+        self._smart_kakera, self._smart_kakera_preview = (
+            SmartKakera(self._kakera_history, self._smart_key, self._smart_bonuses)
+            for _ in range(2)
+        )
+        self._smart_status: tuple[float, dict[str, Any]] | None = None
         # Alts › Ledger › Pass to main: what each alt is busy with, and the
         # last outcome line, keyed by account id.
         self._alt_pass_busy: dict[str, str] = {}
@@ -919,33 +933,9 @@ class AppBridge(QObject):
         def sheet(acc: str, kind: str) -> dict[str, Any]:
             return self._profiles.account_sheet(channel, kind, account_id=acc).fields or {}
 
-        def clicks(acc: str) -> list[dict[str, Any]]:
-            rows = []
-            for row in self._event_days("kakera", acc, days=30)[0]:
-                if str(row.get("earn_method") or row.get("source") or "") != "kakera_click":
-                    continue
-                if str(row.get("channel_id") or "") != str(channel.channel_id):
-                    continue
-                try:
-                    stamp = dt.datetime.fromisoformat(str(row["recorded_at"])).timestamp()
-                    amount = int(row.get("amount") or 0)
-                except (KeyError, TypeError, ValueError):
-                    continue
-                rows.append(
-                    {
-                        "t": stamp,
-                        "colour": str(row.get("kakera_type") or ""),
-                        "amount": amount,
-                        "doubled": bool(row.get("chaos_doubled")),
-                        "situation": row.get("situation"),
-                        "bonuses": row.get("bonuses"),
-                    }
-                )
-            return rows
-
         bonus, shop = sheet(account_id, "bonus"), sheet(account_id, "shop")
         base = KakeraBonuses.from_sheets(bonus, shop, settings)
-        own = clicks(account_id)
+        own = self._kakera_click_rows(channel, account_id)
         # An event covers everybody, so the main's clicks speak for the alts.
         event = None
         now = dt.datetime.now(dt.timezone.utc).timestamp()
@@ -956,7 +946,7 @@ class AppBridge(QObject):
             rates = base if mine else KakeraBonuses.from_sheets(
                 sheet(acc, "bonus"), sheet(acc, "shop"), settings
             )
-            seen = own if mine else clicks(acc)
+            seen = own if mine else self._kakera_click_rows(channel, acc)
             found_rates = rates_now(seen, rates, now)
             if found_rates is not None:
                 event = found_rates[0]
@@ -1011,6 +1001,90 @@ class AppBridge(QObject):
                 # Read before Mudae added perk 8's second line.
                 "stale_shop": bool(int(eight.get("level") or 0)) and "starwish_share_pct" not in eight,
             }
+        )
+
+    def _kakera_click_rows(self, channel: Any, account_id: str, days: int = 30) -> list[dict[str, Any]]:
+        """This account's logged kakera clicks on a channel, for kakera_value."""
+        import datetime as dt
+
+        rows = []
+        for row in self._event_days("kakera", account_id, days=days)[0]:
+            if str(row.get("earn_method") or row.get("source") or "") != "kakera_click":
+                continue
+            if str(row.get("channel_id") or "") != str(channel.channel_id):
+                continue
+            try:
+                stamp = dt.datetime.fromisoformat(str(row["recorded_at"])).timestamp()
+                amount = int(row.get("amount") or 0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            rows.append(
+                {
+                    "t": stamp,
+                    "colour": str(row.get("kakera_type") or ""),
+                    "amount": amount,
+                    "doubled": bool(row.get("chaos_doubled")),
+                    "situation": row.get("situation"),
+                    "bonuses": row.get("bonuses"),
+                }
+            )
+        return rows
+
+    # --- smart kakera (macro/smart_kakera.py) ----------------------------------
+
+    def _smart_scope(self) -> tuple[str, Any]:
+        """The Run account and channel, also while nothing is running."""
+        if self._run_account_id and self._run_channel_profile_id:
+            found = self._profiles.find_channel_by_profile_id(self._run_channel_profile_id)
+            return self._run_account_id, found[1] if found else None
+        account = self._accounts.active_account()
+        return account.id if account else "", self._profiles.active_channel()
+
+    def _smart_key(self) -> str:
+        account_id, channel = self._smart_scope()
+        return f"{account_id}:{channel.channel_id if channel else ''}"
+
+    def _smart_bonuses(self) -> Any:
+        """The Run account's bonuses at today's event and premium, or ``None``."""
+        from macro.kakera_value import KakeraBonuses, rates_now
+        from macro.smart_kakera import with_rates
+
+        account_id, channel = self._smart_scope()
+        if not account_id or channel is None:
+            return None
+        bonus = self._profiles.account_sheet(channel, "bonus", account_id=account_id)
+        if not bonus.fields:
+            return None
+        shop = self._profiles.account_sheet(channel, "shop", account_id=account_id)
+        scope = (account_id, str(channel.channel_id), bonus.read_at, shop.read_at)
+        now = time.time()
+        cached = self._smart_bonuses_cache
+        if cached is not None and cached[0] == scope and 0 <= now - cached[1] < _SMART_RATES_SEC:
+            return cached[2]
+        base = KakeraBonuses.from_sheets(bonus.fields, shop.fields, channel.settings)
+        rows = self._kakera_click_rows(channel, account_id, days=2)
+        found = with_rates(base, rates_now(rows, base, now))
+        self._smart_bonuses_cache = (scope, now, found)
+        return found
+
+    def _smart_kakera_status(self) -> dict[str, Any] | None:
+        rules = getattr(self._macro_config, "kakera_reaction", None) if self._macro_config else None
+        if rules is None or not (rules.enabled and rules.smart):
+            self._smart_status = None
+            return None
+        now = time.monotonic()
+        if self._smart_status is None or now - self._smart_status[0] > 5.0:
+            self._smart_status = (now, self._smart_kakera.status(self._macro_state, rules))
+        return self._smart_status[1]
+
+    @Slot(str, result=str)
+    def smartKakeraPreview(self, preset_id: str) -> str:
+        """Presets › Kakera: what smart kakera would click for the Run account."""
+        preset = self._presets.find_preset(preset_id)
+        if not preset or not preset.kakera_reaction.smart:
+            return "{}"
+        return json.dumps(
+            self._smart_kakera_preview.status(self._macro_state, preset.kakera_reaction)
         )
 
     def _event_days(self, kind: str, account_id: str, days: int = 14):
@@ -2289,6 +2363,7 @@ class AppBridge(QObject):
                 force_divorce=(
                     self._engine.force_divorce_status if self._engine else None
                 ),
+                smart_kakera=self._smart_kakera_status(),
             )
         )
 
@@ -2637,6 +2712,9 @@ class AppBridge(QObject):
         state.kakera_clicks_day = ""
         state.perk8_priority_mode = "inactive"
         state.perk8_click_max = None
+        state.perk8_roll_pool = None
+        state.perk8_rolled_today = None
+        state.perk8_rolled_day = ""
         state.run_channel_id = ""
         state.clear_perk9_channel_tracking()
 
@@ -3538,6 +3616,7 @@ class AppBridge(QObject):
             wishlist_get=self._wishlist_snapshot,
             run_kakera_loot=self._auto_kakera_loot_from_engine,
         )
+        self._engine.smart_kakera = self._smart_kakera
         if channel_settings is not None:
             self._engine.update_run_target(
                 account_id=resolved.account_id,
@@ -3638,6 +3717,7 @@ class AppBridge(QObject):
             flush_sphere_log()
             flush_minigame_log()
             flush_chaos_log()
+            self._kakera_history.flush()
             self._run_guild_id = None
             self._run_guild_name = None
             self._run_channel_name = None

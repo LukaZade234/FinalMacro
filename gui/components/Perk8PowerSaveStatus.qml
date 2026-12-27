@@ -8,9 +8,22 @@ Item {
     id: root
 
     property var status: null
+    // Smart kakera, when the preset uses it, is shown here instead.
+    property var smart: null
     property bool collapsed: false
 
-    readonly property bool on: !!(status && status.enabled)
+    readonly property bool on: smartOn || !!(status && status.enabled)
+    readonly property bool smartOn: !!(smart && smart.enabled)
+
+    function short_(n) {
+        return n >= 1000 ? Math.round(n / 1000) + "k" : String(n)
+    }
+
+    function takes(perk8) {
+        return smart.colours
+            .filter(function(c) { var v = perk8 ? c.perk8 : c.normal; return v && v.take })
+            .map(function(c) { return c.colour })
+    }
     readonly property bool showBody: on && !collapsed
 
     implicitHeight: col.implicitHeight
@@ -42,7 +55,7 @@ Item {
             spacing: 6
 
             Text {
-                text: "Smart saver"
+                text: root.smartOn ? "Smart kakera" : "Smart saver"
                 color: Theme.fgMuted
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
@@ -66,7 +79,34 @@ Item {
 
         Flow {
             Layout.fillWidth: true
-            visible: root.showBody
+            visible: root.showBody && root.smartOn
+            spacing: 6
+
+            StatusChip {
+                visible: !(root.smart && root.smart.ready)
+                label: "Colour lists"
+                value: "until $bonus is read"
+                tone: "warn"
+            }
+            StatusChip {
+                visible: !!(root.smart && root.smart.ready)
+                label: "Takes from"
+                value: visible ? root.short_(root.smart.need) : ""
+            }
+            StatusChip {
+                visible: !!(root.smart && root.smart.ready && root.smart.need_perk8 !== null)
+                label: "On perk 8 from"
+                value: visible ? root.short_(root.smart.need_perk8) : ""
+            }
+            KakeraIcons {
+                height: 24
+                colours: root.smart && root.smart.ready ? root.takes(false) : []
+            }
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            visible: root.showBody && !root.smartOn
             spacing: 6
 
             StatusChip {

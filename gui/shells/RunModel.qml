@@ -189,8 +189,37 @@ Item {
     readonly property int perk9Today: perk9Used
 
     readonly property var powerSave: summary.power_save || null
-    readonly property bool powerSaveOn: !!(powerSave && powerSave.enabled)
+    // Smart kakera, when the preset uses it, takes the smart saver's place.
+    readonly property var smartKakera: summary.smart_kakera || null
+    readonly property bool smartKakeraOn: !!(smartKakera && smartKakera.enabled)
+    readonly property string saverTitle: smartKakeraOn ? "Smart kakera" : "Smart saver"
+    function smartTakes(perk8) {
+        return smartKakera.colours
+            .filter(function(c) { var v = perk8 ? c.perk8 : c.normal; return v && v.take })
+            .map(function(c) { return c.colour })
+    }
+    readonly property var smartRows: {
+        if (!smartKakera || !smartKakera.ready)
+            return [{ label: "colour lists", value: "until $bonus is read", tone: "" }]
+        var s = smartKakera
+        var typical = (s.typical.keys > 0 ? s.typical.keys + "+ keys" : "few keys")
+            + (s.typical.starwish ? ", starwish" : "")
+        var rows = [
+            { label: "rolls with", value: typical, tone: "" },
+            { label: "clicking", value: "", tone: "", icons: smartTakes(false) }
+        ]
+        if (s.need_perk8 !== null)
+            rows.push({ label: "on perk 8", value: "", tone: "", icons: smartTakes(true) })
+        rows.push({ label: "least it takes", value: compact(s.need), tone: "" })
+        if (s.need_perk8 !== null)
+            rows.push({ label: "on perk 8", value: compact(s.need_perk8), tone: "" })
+        rows.push({ label: "1% power is worth", value: compact(s.price), tone: "" })
+        return rows
+    }
+    readonly property bool powerSaveOn: smartKakeraOn || !!(powerSave && powerSave.enabled)
     readonly property var powerSaveRows: {
+        if (smartKakeraOn)
+            return smartRows
         if (!powerSaveOn)
             return []
         var s = powerSave

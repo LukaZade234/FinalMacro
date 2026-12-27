@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import random
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
+
+from mudae.constants import KAKERA_EMOJIS
 
 
 # Kakera button identifiers in value order (purple is free → chaos most valuable).
@@ -168,6 +170,30 @@ class KakeraReactionRules:
     # Off = old click / $dk rules. On = today-first (unused perk-8 expires at midnight).
     perk_8_power_save: bool = True
     perk_8_power_window_hours: float = 4.0
+    # Judge every button by its worth (macro/smart_kakera.py) instead of the
+    # lists and reserves above. They stay saved, for when this is turned off.
+    smart: bool = False
+    smart_never: list[str] = field(default_factory=list)
+
+    def in_force(self) -> KakeraReactionRules:
+        """These rules without what smart kakera replaces.
+
+        Budget mode stays on because it is also what tracks the daily perk-8
+        clicks; nothing is held back for them here.
+        """
+        if not self.smart:
+            return self
+        return KakeraReactionRules(
+            enabled=self.enabled,
+            perk_8_budget_mode=True,
+            perk_8_priority=False,
+            # Only perk-8 rolls use the daily clicks.
+            perk_8_budget_bypass_types=list(KAKERA_EMOJIS),
+            auto_use_dk=self.auto_use_dk,
+            perk_8_power_save=False,
+            smart=True,
+            smart_never=list(self.smart_never),
+        )
 
     def perk8_priority_on(self) -> bool:
         """True when perk-8 colours are on *and* normal kakera should be held back."""
@@ -202,6 +228,8 @@ class KakeraReactionRules:
             perk_8_power_window_hours=_coerce_power_window_hours(
                 data.get("perk_8_power_window_hours")
             ),
+            smart=bool(data.get("smart", False)),
+            smart_never=_coerce_str_list(data.get("smart_never")),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -220,6 +248,8 @@ class KakeraReactionRules:
             "auto_use_dk": self.auto_use_dk,
             "perk_8_power_save": self.perk_8_power_save,
             "perk_8_power_window_hours": self.perk_8_power_window_hours,
+            "smart": self.smart,
+            "smart_never": list(self.smart_never),
         }
 
 
@@ -456,6 +486,12 @@ class MacroConfig:
         if policy.skip_kakera:
             return KakeraReactionRules(enabled=False)
         us_types = list(policy.types_allowed)
+        if base.smart:
+            # The $us list still decides which colours may be clicked there.
+            never = set(base.smart_never)
+            if us_types:
+                never |= set(KAKERA_EMOJIS) - set(us_types)
+            return replace(base, smart_never=sorted(never - {"kakeraP"}))
         if us_types:
             # $us colors restrict non–perk-8 rolls; perk-8 characters still use the
             # Reactions-tab perk-8 color list (see ``passes_kakera_reaction``).

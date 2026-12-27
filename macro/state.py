@@ -86,6 +86,11 @@ class AccountState:
     # reason to re-check, never a count in itself.
     perk8_final_notice: bool = False
     perk8_click_max: int | None = None
+    # ``$ohu8``'s ``Rolled today: 12/169`` and the UTC day it was read. Smart
+    # kakera uses it to tell how many perk-8 characters are still to come.
+    perk8_roll_pool: int | None = None
+    perk8_rolled_today: int | None = None
+    perk8_rolled_day: str = ""
     perk9_clicks_today: int = 0
     perk9_clicks_day: str = ""  # YYYY-MM-DD (UTC); resets daily
     perk9_click_max: int = PERK9_CLICK_MAX_DEFAULT

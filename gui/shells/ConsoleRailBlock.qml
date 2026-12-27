@@ -6,6 +6,7 @@ import "../components"
 /*
     A titled group of label/value rows in the Console rail.
     `rows` is a list of { label, value, tone } where tone is "", "accent" or "good".
+    A row may carry `icons`, kakera names shown in place of the value.
 */
 Item {
     id: block
@@ -92,6 +93,12 @@ Item {
                     font.family: Theme.monoFamily
                     font.pixelSize: Theme.sizeSmall
                     font.weight: Font.DemiBold
+                }
+
+                KakeraIcons {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    colours: modelData.icons || []
                 }
             }
         }

@@ -38,13 +38,16 @@ def _footer(value: Any, config: MacroConfig, alt: bool) -> tuple[str, str, str, 
             "The macro reads a character's owner from the footer, so this alt could "
             "mistake an owned character for an unclaimed one on its own rolls."
         ), []
-    rules = config.kakera_reaction
+    rules = config.kakera_reaction.in_force()
     why = "Perk-8 characters look like normal ones and sphere values can't be read."
     used = []
     if rules.enabled:
         if rules.perk_8_budget_mode:
-            used.append("kakera › perk-8 budget")
-            why = "Perk-8 characters look like normal ones, so the perk-8 budget and power save do nothing."
+            used.append("kakera › smart kakera" if rules.smart else "kakera › perk-8 budget")
+            why = "Perk-8 characters look like normal ones, so " + (
+                "smart kakera pays full price on them." if rules.smart
+                else "the perk-8 budget and power save do nothing."
+            )
         if rules.require_perk_8:
             used.append("kakera › only perk 8")
         if rules.min_spheres is not None:

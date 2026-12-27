@@ -36,6 +36,12 @@ def isolate_session_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 @pytest.fixture(autouse=True)
+def isolate_kakera_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge saves smart kakera's roll counts while it runs."""
+    monkeypatch.setattr("macro.kakera_history.DEFAULT_PATH", tmp_path / "kakera_history.json")
+
+
+@pytest.fixture(autouse=True)
 def fast_macro_timers(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Drop wall-clock waits that dominate suite runtime (~2 min → ~15 s)."""
     if request.node.get_closest_marker("slow"):
