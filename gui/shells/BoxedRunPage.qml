@@ -16,6 +16,7 @@ Item {
 
     // Mudae › checks, from the settings warning box.
     signal openChecks()
+    signal openAccounts()
 
     // Run-status panels folded to their caption line (session state).
     property bool saverFolded: false
@@ -282,6 +283,11 @@ Item {
                 Layout.maximumWidth: 290
                 Layout.fillHeight: true
                 spacing: 11
+
+                TokenNotice {
+                    Layout.fillWidth: true
+                    onOpened: page.openAccounts()
+                }
 
                 PreflightNotice {
                     Layout.fillWidth: true

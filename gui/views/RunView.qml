@@ -10,6 +10,7 @@ Item {
 
     // Mudae › checks, from the settings warning box.
     signal openChecks()
+    signal openAccounts()
     clip: true
 
     Rectangle {
@@ -266,6 +267,11 @@ Item {
             claimTone: runRoot.claimTone()
             powerTone: runRoot.powerTone()
             dkTone: runRoot.dkTone()
+        }
+
+        TokenNotice {
+            Layout.fillWidth: true
+            onOpened: runRoot.openAccounts()
         }
 
         PreflightNotice {

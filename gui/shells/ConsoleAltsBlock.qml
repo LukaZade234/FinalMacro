@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 
 import gui 1.0
+import "../components"
 
 /*
     The alts at the top of the Console Run rail.
@@ -14,6 +15,8 @@ Item {
     id: block
 
     property var runModel
+
+    signal openAccounts()
 
     readonly property var alts: runModel ? runModel.alts : []
     readonly property int upCount: {
@@ -79,7 +82,9 @@ Item {
             spacing: 8
             ConsoleButton {
                 text: !block.runModel.altsOn ? "Alts: off"
-                    : (block.alts.length ? "Alts: on · " + block.upCount : "Alts: on")
+                    : (block.alts.length ? "Alts: on · " + block.upCount
+                                          + (block.upCount < block.alts.length ? " of " + block.alts.length : "")
+                                          : "Alts: on")
                 onClicked: App.setAltsOn(!block.runModel.altsOn)
             }
             Text {
@@ -97,10 +102,16 @@ Item {
         Repeater {
             model: block.alts
             delegate: Column {
+                id: row
                 required property var modelData
                 width: column.width
                 spacing: 3
                 topPadding: 5
+
+                readonly property var notice: modelData.notice || ({})
+                readonly property bool hasNotice: !!notice.title
+                readonly property color noticeTone: notice.tone === "bad" ? Theme.bad
+                    : (notice.tone === "warn" ? Theme.warn : Theme.mute)
 
                 Rectangle { width: parent.width; height: 1; color: Theme.line }
 
@@ -126,6 +137,7 @@ Item {
                         Layout.preferredHeight: 7
                         radius: 4
                         color: modelData.connected ? Theme.good
+                            : row.hasNotice ? row.noticeTone
                             : (modelData.status === "standby" ? Theme.warn : Theme.mute)
                     }
                     Text {
@@ -146,6 +158,8 @@ Item {
                 }
 
                 Grid {
+                    // Last known values: nothing refreshes them meanwhile.
+                    opacity: row.hasNotice ? 0.5 : 1
                     columns: 2
                     columnSpacing: 12
                     rowSpacing: 1
@@ -213,8 +227,20 @@ Item {
                     elide: Text.ElideRight
                 }
 
+                NoticeBox {
+                    width: parent.width
+                    visible: row.hasNotice
+                    compact: true
+                    tone: row.noticeTone
+                    title: row.notice.title || ""
+                    detail: row.notice.detail || ""
+                    action: row.notice.action === "accounts" ? "Open Accounts" : ""
+                    onOpened: block.openAccounts()
+                }
+
                 Text {
                     width: parent.width
+                    visible: !row.hasNotice
                     text: "now: " + modelData.status
                           + (modelData.connected && modelData.ready === false ? " · needs $bonus (Alts › Setup)" : "")
                     color: modelData.connected && modelData.ready === false ? Theme.warn : Theme.dim

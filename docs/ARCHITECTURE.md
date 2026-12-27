@@ -397,6 +397,19 @@ account's own `$tu`, using the `tu_user` field (`**name**, you can claim…`).
 - `ChannelMonitor.managed` is set on alts: a send or click waits for the keeper
   instead of reconnecting itself, which would hold the command lane.
 - The feed (and session log) says when an alt can't connect, drops, and is back.
+- **Connected but unanswered** (`_went_silent`): a lost `$tu` is resent after 3 s
+  and again after 3 s (a rate limit or a missed command normally clears at once).
+  Three silent tries take the alt out of the turn order; one more try runs 1, 3
+  and 5 minutes in, then it sits out until the next rolls refresh, which starts
+  with one try. The first answer puts it back. Maintenance never counts.
+- `AltSession.notice()` is the Run page's box for an alt that can't help now.
+
+**Refused tokens** (login 401, or gateway close 4004 when a token is reset
+mid-run): `ChannelMonitor` remembers the token and never sends it again;
+`on_login_refused` tells the owner. For the run account the bridge stops the run
+(`_end_run_for_refused_token`) and every Run page shows `TokenNotice` until the
+account has a different token. Another account's refused token only drops its
+`$p`/`$daily` until the next Connect.
 
 **Bridge** (`gui/bridge.py`, "multi-account: alts"): `_start_alts` runs after
 the main connects (and when Alts is switched on mid-run); `_stop_alts` runs

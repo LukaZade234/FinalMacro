@@ -62,6 +62,7 @@ Item {
         HaulRunPage {
             anchors.fill: parent
             onOpenChecks: shell.navigate(5)
+            onOpenAccounts: shell.navigate(1)
         }
     }
 }

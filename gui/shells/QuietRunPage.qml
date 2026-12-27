@@ -30,6 +30,7 @@ Item {
 
     // Mudae › checks, from the settings warning box.
     signal openChecks()
+    signal openAccounts()
 
     RunModel { id: run }
     TargetModel { id: targets }
@@ -352,6 +353,11 @@ Item {
                 Layout.maximumWidth: 244
                 Layout.fillHeight: true
                 spacing: Theme.gap
+
+                TokenNotice {
+                    Layout.fillWidth: true
+                    onOpened: page.openAccounts()
+                }
 
                 PreflightNotice {
                     Layout.fillWidth: true

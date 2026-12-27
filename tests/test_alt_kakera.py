@@ -192,3 +192,27 @@ def test_dk_switch_off_leaves_the_button_to_the_next_alt():
 
     mons, clicked = asyncio.run(go())
     assert clicked == 1 and not mons["alt1"].clicks and mons["alt2"].clicks
+
+
+def test_an_unanswered_click_logs_what_became_of_the_button():
+    from dataclasses import replace
+
+    async def go(buttons, reply=None):
+        pool, specs, mons, _, _ = _setup(lambda _n, _c: reply)
+        await pool.start(specs[:1], 1)
+        s = pool.sessions["alt1"]
+        s.state.power_percent, s.ready = 100, True
+
+        async def fetch(_mid):
+            return replace(_snap(""), embeds=[{"author": "Lain Iwakura"}], buttons=buttons)
+
+        mons["alt1"].fetch_message_snapshot = fetch
+        log = []
+        await AltKakera(pool, outcome_timeout=0.05, log=log.append).handle(99, [ORANGE])
+        await pool.stop()
+        return log[-1]
+
+    assert asyncio.run(go([])).endswith("no answer from Mudae · Lain Iwakura: button gone")
+    assert asyncio.run(go([{"custom_id": "o1", "disabled": False}])).endswith("button still open")
+    line = asyncio.run(go([{"custom_id": "o1", "disabled": True}], claim("someone", "o1")))
+    assert "button disabled · other kakera lines:" in line and "someone +700" in line

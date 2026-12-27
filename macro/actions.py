@@ -588,6 +588,12 @@ class DiscordActions:
             except asyncio.QueueEmpty:
                 break
 
+    def peek_queued(
+        self, predicate: Callable[[MudaeMessageSnapshot, ParseResult], bool]
+    ) -> list[tuple[MudaeMessageSnapshot, ParseResult]]:
+        """Matching unread messages, left where they are."""
+        return [item for item in list(self._queue._queue) if predicate(*item)]
+
     def collect_queued(
         self,
         predicate: Callable[[MudaeMessageSnapshot, ParseResult], bool],

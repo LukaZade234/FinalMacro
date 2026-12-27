@@ -58,6 +58,7 @@ from mudae.parsers.dk import extract_dk_fields, is_dk_claim
 from mudae.types import MessageKind
 
 OUTCOME_TIMEOUT_SEC = 8.0
+SILENCE_LOOK_SEC = 3.0  # re-reading the roll after an unanswered click
 DK_REPLY_TIMEOUT_SEC = 12.0
 # After the $dk reply, before the click: the main's reactor waits the same.
 DK_SETTLE_SEC = 1.0
@@ -224,6 +225,37 @@ class AltKakera:
             session.status = previous
             self._pool.notify()
 
+    async def _after_silence(self, session: Any, message_id: int, custom_id: str) -> str:
+        """What an unanswered click left behind, for the log.
+
+        On 2026-12-26 both alts got nothing from the same buttons and the log
+        could not say why: the character, whether its button is still there,
+        and any kakera line on the alt's connection that named somebody else
+        (or nobody) since the roll.
+        """
+        try:
+            fresh = await asyncio.wait_for(
+                session.actions.fetch_message_snapshot(message_id), SILENCE_LOOK_SEC
+            )
+        except Exception:  # noqa: BLE001 - only for the log
+            fresh = None
+        if fresh is None:
+            state = "the roll could not be read"
+        else:
+            who = str((fresh.embeds or [{}])[0].get("author") or "?")
+            button = next((b for b in fresh.buttons if b.get("custom_id") == custom_id), None)
+            state = f"{who}: button " + (
+                "gone" if button is None else "disabled" if button.get("disabled") else "still open"
+            )
+        lines = [
+            " ".join(str(getattr(s, "content", "") or p.summary).split())[:90]
+            for s, p in session.actions.peek_queued(
+                lambda s, p: int(getattr(s, "message_id", 0) or 0) > int(message_id)
+                and is_kakera_outcome_message(s, p)
+            )
+        ]
+        return state + (f" · other kakera lines: {' | '.join(lines[-3:])}" if lines else "")
+
     async def _click_once(
         self, session: Any, message_id: int, custom_id: str, emoji: str, cost: float
     ) -> bool | None:
@@ -244,7 +276,8 @@ class AltKakera:
             timeout=self._timeout,
         )
         if found is None:
-            self._log(f"Alts: {session.spec.name} clicked {emoji} — no answer from Mudae")
+            seen = await self._after_silence(session, message_id, custom_id)
+            self._log(f"Alts: {session.spec.name} clicked {emoji} — no answer from Mudae · {seen}")
             return False
         outcome = normalize_kakera_outcome(*found)
         if outcome.kind == MessageKind.KAKERA_REACT_DENIED:

@@ -59,7 +59,10 @@ class AccountDailyRuntime:
         persist_account: PersistFn,
         drain: DrainFn | None = None,
         now: Callable[[], dt.datetime] | None = None,
+        refused: Callable[[str], bool] | None = None,
     ) -> None:
+        # Discord turned this token away: switching to it again can't work.
+        self._refused = refused or (lambda _token: False)
         self._switch_to = switch_to
         self._send_command = send_command
         self._wait_for_tick = wait_for_tick
@@ -99,6 +102,8 @@ class AccountDailyRuntime:
             last_ok = await self._switch_to(token.strip(), int(discord_channel_id))
             if last_ok:
                 return True
+            if self._refused(token.strip()):
+                return False
             self._log(
                 f"$p/$daily: channel switch failed "
                 f"({attempt}/{SWITCH_ATTEMPTS}) — retrying"

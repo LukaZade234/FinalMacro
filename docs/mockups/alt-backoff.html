@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>An alt that keeps failing — mockup</title>
+<style>
+/* Mockup of the alts block on Console Run when an alt fails (TODO: alts on a
+   par with the main, 1c). Palettes are copied from gui/palettes.js; the rail
+   follows gui/shells/ConsoleAltsBlock.qml. */
+*{box-sizing:border-box;margin:0;padding:0}
+:root,[data-p=bone]{--bg:#e9ebee;--surface:#f8f9fa;--raise:#dfe3e8;--line:#ccd2d9;--fg:#161b21;--dim:#57616c;--mute:#6d7782;--accent:#c2185b;--accent2:#5b3fc4;--good:#0d8a68;--warn:#9a6510;--bad:#c1352f;--on:#fff}
+[data-p=kakera]{--bg:#0d0d13;--surface:#15151e;--raise:#1c1c28;--line:#272736;--fg:#e8e8f4;--dim:#9292a8;--mute:#75758a;--accent:#e8479e;--accent2:#8b6cf0;--good:#3ed6b8;--warn:#f2a83c;--bad:#ff5c6c;--on:#14060d}
+body{background:#3a3e45;color:#e6e8eb;font:13px/1.5 "IBM Plex Mono",ui-monospace,"DejaVu Sans Mono",monospace;padding:20px 16px 60px}
+button{font:inherit}
+button:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.bar,.about{max-width:1200px;margin:0 auto 14px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 24px}
+.bar div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bar span{color:#c0c5cd}
+.bar button{font-size:12px;color:#d7dae0;background:#2b2e34;border:1px solid #50555e;border-radius:4px;padding:4px 10px;cursor:pointer}
+.bar button[aria-pressed=true]{background:#e6e8eb;color:#17191d}
+.win{max-width:1200px;min-height:560px;margin:0 auto;background:var(--bg);color:var(--fg);display:flex;flex-direction:column;box-shadow:0 18px 50px #0007}
+.nav{display:flex;flex-wrap:wrap;gap:2px;background:var(--surface);border-bottom:1px solid var(--line);padding:6px 12px;color:var(--mute)}
+.nav b{color:var(--accent);margin-right:10px}.nav span{padding:3px 10px;border-radius:4px}
+.nav .on{background:var(--accent);color:var(--on);font-weight:600}
+.run{display:grid;grid-template-columns:1fr 268px;flex:1}
+.feed{padding:12px 15px;overflow-wrap:anywhere;min-width:0}
+.feed p{display:grid;grid-template-columns:78px 1fr;padding:2px 0;color:var(--dim)}
+.feed time{color:var(--mute)}.feed .warn{color:var(--warn)}.feed .bad{color:var(--bad)}.feed .good{color:var(--good)}
+.rail{border-left:1px solid var(--line);padding:11px 12px;font-size:11px}
+.cap{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.1em;color:var(--mute)}
+.on-off{display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--mute)}
+.btn{color:var(--fg);background:var(--raise);border:1px solid var(--line);border-radius:3px;padding:3px 9px;font-size:12px;cursor:pointer;white-space:nowrap}
+.alt{border-top:1px solid var(--line);padding:7px 0 8px}
+.head{display:flex;align-items:center;gap:6px;font-size:12px}
+.turn{width:15px;height:15px;border-radius:3px;background:var(--raise);color:var(--dim);font-size:10px;display:grid;place-items:center}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--c)}
+.head b{flex:1}.head i{font-style:normal;font-size:11px;color:var(--accent2)}
+.grid{display:grid;grid-template-columns:1fr 1fr;margin:3px 0}
+.grid span{color:var(--mute);display:inline-block;width:41px}.grid .g{color:var(--good)}
+.stale{opacity:.5}
+.now{color:var(--dim)}
+.note{border:1px solid var(--c);border-radius:3px;background:color-mix(in srgb,var(--c) 9%,transparent);padding:6px 8px;margin-top:5px;color:var(--fg)}
+.note strong{display:block;color:var(--c)}.note .btn{margin-top:6px;font-size:11px}
+.about{color:#d3d7dd;margin-top:18px}.about h2{font-size:14px;margin:14px 0 4px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:560px}td,th{text-align:left;padding:5px 12px 5px 0;border-bottom:1px solid #565b64;vertical-align:top}
+@media(max-width:760px){.run{grid-template-columns:1fr}.rail{border-left:0;border-top:1px solid var(--line)}}
+</style>
+<body>
+<div class="bar" id="bar"></div>
+<main class="win" id="win">
+ <div class="nav"><b>FinalMacro</b><span class="on">run</span><span>accounts</span><span>alts</span><span>presets</span><span>mudae</span><span>statistics</span></div>
+ <div class="run"><section class="feed" id="feed"></section><aside class="rail" id="rail"></aside></div>
+</main>
+<section class="about">
+ <h2>When Mudae doesn't answer an alt's $tu</h2>
+ <div class="scroll"><table>
+  <tr><th>What happens</th><th>The alt</th><th>Longest wait for the main</th></tr>
+  <tr><td>A missed reply</td><td>sends it again after 3 s, and once more 3 s later. Nothing is shown</td><td>3 to 6 s</td></tr>
+  <tr><td>All three tries silent</td><td>the main starts rolling. The alt tries again 1, 3 and 5 minutes in, and joins in as soon as it gets an answer. Still silent: it sits out until the next rolls refresh</td><td>12 s, then at most 4 s per try</td></tr>
+  <tr><td>Silent for the whole session</td><td>the next session starts with one try instead of three, then the same tries in the background</td><td>4 s, then at most 4 s per try</td></tr>
+ </table></div>
+ <h2>On its own rolls</h2>
+ <p>A lost roll is sent again after 5 s, as for the main: sending a roll twice too early could spend two. If that is lost too, the $tu above decides whether it goes on rolling.</p>
+ <h2>Not counted</h2>
+ <p>Maintenance, a lost connection (that has its own retries), and kakera clicks without an answer.</p>
+</section>
+<script>
+const LUKI={n:"lukijade",turn:1,c:"--good",v:["ready","62%","ready","4h 10m","54k","1,240"],now:"now: watching"};
+const KLEIN={n:"kleinam0n",turn:2,c:"--good",v:["41m","115%","9h 2m","ready","41k","382"],now:"now: watching"};
+const off=(o)=>({...KLEIN,turn:"–",stale:1,now:"",...o});
+const BASE=[["12:00:06","Sent $tu"],["12:00:09","$tu OK · 132 rolls · can claim · claim reset 59m"]];
+const ROLLS=[["12:00:24","132 hourly roll(s) — standard macro rules"],["12:00:24","Roll 1: $wa"]];
+const S={
+ "All fine":{alts:[LUKI,KLEIN],feed:[...BASE,...ROLLS]},
+ "No answer yet":{alts:[LUKI,off({c:"--warn",note:["no answer from Mudae","Tries again at 12:01. The main carries on."]})],
+  feed:[...BASE,["12:00:22","Alts: kleinam0n — no answer to $tu after 3 tries, trying again in the background","warn"],...ROLLS]},
+ "Silent for hours":{alts:[LUKI,off({c:"--warn",note:["no answer since 12:00","Sits out until the next rolls refresh. The main carries on."]})],
+  feed:[["14:00:06","Sent $tu"],["14:00:09","$tu OK · 132 rolls · can claim · claim reset 59m"],["14:00:13","Alts: kleinam0n — still no answer (since 12:00)","warn"],["14:00:14","Roll 265: $wa"]]},
+ "Back again":{alts:[LUKI,KLEIN],feed:[["12:01:22","Roll 34: $wa"],["12:01:24","Alts: kleinam0n answers again — back in turn 2","good"],["12:01:25","Roll 35: $wa"]]},
+ "Connection lost":{alts:[LUKI,off({c:"--mute",note:["offline · reconnecting","Since 12:04. The main carries on."]})],
+  feed:[["12:04:31","Alts: kleinam0n lost its connection — reconnecting","warn"],["12:04:32","Roll 74: $wa"]]},
+ "Token refused":{alts:[LUKI,off({c:"--bad",note:["Discord refused its token","Paste a new one on Accounts, then turn Alts off and on."],btn:"Open Accounts"})],
+  feed:[["12:00:01","Alts: kleinam0n — Discord refused its token. Paste a new one on Accounts, then turn Alts off and on","bad"],...BASE,...ROLLS]}};
+let state="No answer yet",pal="bone";
+const K=["claim","power","dk","rt","ka","sp"],esc=t=>t.replace(/</g,"&lt;");
+function alt(a){return `<div class="alt" style="--c:var(${a.c})"><div class="head"><span class="turn">${a.turn}</span><span class="dot"></span><b>${a.n}</b><i>custom</i></div>
+<div class="grid${a.stale?" stale":""}">${a.v.map((v,i)=>`<div><span>${K[i]}</span><em style="font-style:normal" class="${v=="ready"?"g":""}">${v}</em></div>`).join("")}</div>
+${a.now?`<div class="now">${a.now}</div>`:""}${a.note?`<div class="note"><strong>${a.note[0]}</strong>${a.note[1]}${a.btn?`<br><button class="btn">${a.btn}</button>`:""}</div>`:""}</div>`}
+function draw(){
+ const s=S[state],up=s.alts.filter(a=>a.turn!="–").length;
+ win.dataset.p=pal;
+ bar.innerHTML=`<div><span>State</span>${Object.keys(S).map(k=>`<button data-s="${k}" aria-pressed="${k==state}">${k}</button>`).join("")}</div><div><span>Palette</span>${["bone","kakera"].map(k=>`<button data-pal="${k}" aria-pressed="${k==pal}">${k}</button>`).join("")}</div>`;
+ feed.innerHTML=s.feed.map(([t,x,c])=>`<p><time>${t}</time><span class="${c||""}">${esc(x)}</span></p>`).join("");
+ rail.innerHTML=`<div class="cap"><span>ALTS</span><span>turn order ↓</span></div><div class="on-off"><button class="btn">Alts: on · ${up<s.alts.length?`${up} of ${s.alts.length}`:up}</button><span>start and stop with the main</span></div>${s.alts.map(alt).join("")}`;
+}
+const [win,bar,feed,rail]=["win","bar","feed","rail"].map(i=>document.getElementById(i));
+</script>
+<script>
+document.getElementById("bar").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.s)state=b.dataset.s;else pal=b.dataset.pal;draw()});draw();
+</script>
+</body>
+</html>

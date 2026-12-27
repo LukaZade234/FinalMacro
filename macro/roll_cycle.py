@@ -409,6 +409,8 @@ class RollCycleEngine:
                 if attempt > 1:
                     self._log(f"Notification mode: reconnected ({where})")
                 return True
+            if self._stop.is_set():
+                return False  # stopped meanwhile: a refused token isn't retried
             if attempt >= _NOTIFY_RECONNECT_ATTEMPTS:
                 self._log("Notification mode: reconnect failed — stopping")
                 return False

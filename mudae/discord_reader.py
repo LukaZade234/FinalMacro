@@ -119,6 +119,9 @@ class ChannelMonitor:
         self.managed = False
         # The last connect ended because Discord rejected the token.
         self.login_refused = False
+        self._refused_tokens: set[str] = set()
+        # Called with the token Discord turned away.
+        self.on_login_refused: Callable[[str], None] | None = None
         self._tick_waiters: dict[int, asyncio.Future[bool]] = {}
         # Messages Mudae has ticked / crossed lately, so a wait that starts
         # *after* the reaction landed still sees it. Without this, a tick that
@@ -133,33 +136,50 @@ class ChannelMonitor:
         if self._connect_task is not None and not self._connect_task.done():
             return await self.wait_ready(timeout=30.0)
         self._ready = asyncio.Event()
-        self.login_refused = False
-        self._connect_task = asyncio.create_task(self.connect(), name="discord-connect")
-        if self.managed:
-            return await self._ready_or_failed(self._connect_task, timeout=30.0)
-        return await self.wait_ready(timeout=30.0)
+        self.login_refused = self.token in self._refused_tokens
+        if self.login_refused:
+            return False  # Discord said no to this token: asking again won't help
+        self._connect_task = asyncio.create_task(self._run_connect(), name="discord-connect")
+        return await self._ready_or_failed(self._connect_task, timeout=30.0)
+
+    async def _run_connect(self) -> None:
+        """:meth:`connect`, noticing when Discord turns the token away."""
+        token = self.token
+        try:
+            await self.connect()
+        except Exception as exc:
+            # 4004: the gateway's own "authentication failed", which is how a
+            # token reset ends a connection that was already up.
+            if isinstance(exc, discord.LoginFailure) or getattr(exc, "code", None) == 4004:
+                self._refused_tokens.add(token)
+                self.login_refused = True
+                self._emit_status("Discord refused this account's token")
+                if self.on_login_refused:
+                    self.on_login_refused(token)
+            raise
 
     async def _ready_or_failed(self, connecting: asyncio.Task[None], *, timeout: float) -> bool:
-        """Like :meth:`wait_ready`, but a connect that dies answers at once.
+        """Wait for the gateway, but not for one that can't come up.
 
-        Only for ``managed`` monitors: the main's retry counts were chosen
-        around the full wait, so failing faster would make it give up sooner.
+        A refused token answers at once. Any other failed connect does so only
+        for ``managed`` monitors: the main's retry counts were chosen around
+        the full wait, so failing faster would make it give up sooner.
         """
         ready = asyncio.create_task(self._ready.wait())
+        deadline = time.monotonic() + timeout
         try:
             await asyncio.wait(
                 {ready, connecting}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
             )
+            if connecting.done() and not connecting.cancelled():
+                exc = connecting.exception()
+                if exc is not None:
+                    self.last_transport_error = f"{type(exc).__name__}: {exc}"
+            if not (self._ready.is_set() or self.managed or self.login_refused):
+                await asyncio.wait({ready}, timeout=max(0.0, deadline - time.monotonic()))
         finally:
             ready.cancel()
-        if self._ready.is_set():
-            return True
-        if connecting.done() and not connecting.cancelled():
-            exc = connecting.exception()
-            if exc is not None:
-                self.login_refused = isinstance(exc, discord.LoginFailure)
-                self.last_transport_error = f"{type(exc).__name__}: {exc}"
-        return False
+        return self._ready.is_set()
 
     async def stop_background(self) -> None:
         """Close the gateway and cancel the background connect task."""

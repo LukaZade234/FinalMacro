@@ -237,6 +237,7 @@ class AppBridge(QObject):
     mudaeListsChanged = Signal()
     altsChanged = Signal()
     altsLiveChanged = Signal()
+    refusedTokenChanged = Signal()
     listSendChanged = Signal()
     scopeFetchChanged = Signal()
     bwOptionsChanged = Signal()
@@ -261,6 +262,11 @@ class AppBridge(QObject):
         self._alts = AltsStore()
         self._alts_on = False
         self._alt_pool: Any = None
+        # Tokens Discord turned away since the last Connect, and the run account
+        # that was stopped by it ({} when none).
+        self._refused_tokens: set[str] = set()
+        self._refused_run: dict[str, str] = {}
+        self._switching_token = ""
         self._alt_kakera: Any = None
         self._alt_claims: Any = None
         self._alt_rolls: Any = None
@@ -2898,7 +2904,11 @@ class AppBridge(QObject):
         token_changed = token != self._run_token
         if token_changed:
             self._monitor.token = token
-            ready = await self._monitor.reconnect(channel_id=channel_id)
+            self._switching_token = token
+            try:
+                ready = await self._monitor.reconnect(channel_id=channel_id)
+            finally:
+                self._switching_token = ""
         elif self._monitor.is_connected:
             ready = await self._monitor.switch_channel(channel_id)
         else:
@@ -2906,8 +2916,11 @@ class AppBridge(QObject):
             ready = await self._monitor.reconnect(channel_id=channel_id)
 
         if token_changed and not ready:
-            self._on_status("Channel switch failed")
             self._on_connected(False)
+            if getattr(self._monitor, "login_refused", False):
+                self._end_run_for_refused_token(resolved.account_id, token)
+            else:
+                self._on_status("Channel switch failed")
             return
 
         self._reset_macro_state_preserve_identity()
@@ -3609,6 +3622,7 @@ class AppBridge(QObject):
             on_parsed=self._on_parsed,
             allow_mudae_dms=self._allow_mudae_dms,
         )
+        self._monitor.on_login_refused = self._on_run_login_refused
         self._actions = DiscordActions(self._monitor)
         self._actions.set_identity(
             lambda: list(self._macro_state.own_usernames),
@@ -3632,7 +3646,7 @@ class AppBridge(QObject):
             account_id=resolved.account_id,
             on_priority_pause=lambda: self._run_account_dailies(from_engine=True),
             priority_wake_hint=earliest_wake_seconds(
-                lambda: seconds_until_due(self._accounts.accounts),
+                lambda: seconds_until_due(self._daily_accounts()),
                 self._us_schedule_wake_seconds,
             ),
             play_daily_minigames=self._play_daily_minigames_from_engine,
@@ -3663,6 +3677,7 @@ class AppBridge(QObject):
                 log=self._append_activity_log,
                 persist_account=self._persist_account_daily_fields,
                 drain=self._actions.drain_queue,
+                refused=self._refused_tokens.__contains__,
             )
             daily_task = asyncio.create_task(
                 self._account_daily_loop(),
@@ -3684,7 +3699,8 @@ class AppBridge(QObject):
                     if self._alts_on:
                         await self._start_alts(resolved.account_id, channel_id)
                 else:
-                    self._on_status("Connection timed out")
+                    if not self._monitor.login_refused:
+                        self._on_status("Connection timed out")
                     self._on_connected(False)
                 await self._stop_event.wait()
                 await self._stop_alts()
@@ -3754,6 +3770,8 @@ class AppBridge(QObject):
             loop.close()
             self._loop = None
             self._on_notification_standby(False)
+            if self._refused_run:
+                self._on_status(f"Discord refused {self._refused_run['name']}'s token")
             QMetaObject.invokeMethod(
                 self,
                 "_emit_session_active",
@@ -3785,6 +3803,9 @@ class AppBridge(QObject):
             resolved.account_id,
             resolved.channel_profile_id,
         )
+        self._refused_tokens.clear()  # connecting by hand asks Discord again
+        self._refused_run = {}
+        self.refusedTokenChanged.emit()
         self._set_connecting(True)
         self._set_status("Connecting…")
         self._thread = threading.Thread(
@@ -3849,6 +3870,66 @@ class AppBridge(QObject):
 
         asyncio.run_coroutine_threadsafe(_run(), self._loop)
 
+    # ---- a token Discord refuses -------------------------------------------
+    #
+    # Nothing but a new token helps, so nothing is retried: the run ends and
+    # every Run page says why (components/TokenNotice.qml).
+
+    def _daily_accounts(self) -> list[Any]:
+        """Accounts $p/$daily may switch to: not one whose token was refused."""
+        return [
+            a for a in self._accounts.accounts
+            if str(getattr(a, "token", "") or "").strip() not in self._refused_tokens
+        ]
+
+    def _on_run_login_refused(self, token: str) -> None:
+        """The run's own connection was turned away (reader loop)."""
+        self._refused_tokens.add(token)
+        if token == self._switching_token:
+            return  # the switch itself reports it
+        if token == str(self._run_token or "").strip():
+            self._end_run_for_refused_token(self._run_account_id, token)
+            return
+        name = next(
+            (a.name for a in self._accounts.accounts if str(a.token or "").strip() == token), "?"
+        )
+        self._append_activity_log(
+            f"Discord refused {name}'s token — its $p/$daily are skipped. "
+            "Paste a new one on Accounts",
+            severity="error",
+        )
+
+    def _end_run_for_refused_token(self, account_id: str, token: str) -> None:
+        name = self._account_name(account_id)
+        self._refused_run = {"account_id": str(account_id), "name": name, "token": token}
+        self._append_activity_log(
+            f"Discord refused {name}'s token — stopped, nothing is retried. "
+            "Paste a new one on Accounts, then connect again",
+            severity="error",
+        )
+        if self._engine and self._engine.is_running:
+            self._engine.stop()
+        if self._stop_event is not None:
+            self._stop_event.set()
+        QMetaObject.invokeMethod(
+            self, "_emit_refused_token", Qt.ConnectionType.QueuedConnection
+        )
+
+    @Slot()
+    def _emit_refused_token(self) -> None:
+        self.refusedTokenChanged.emit()
+
+    @Slot(result=str)
+    def refusedTokenName(self) -> str:
+        """The run account whose token Discord refused, until it has a new one."""
+        refused = self._refused_run
+        if not refused:
+            return ""
+        account = self._accounts.find_account(refused["account_id"])
+        if account is None or str(account.token or "").strip() != refused["token"]:
+            return ""
+        return str(refused["name"])
+
     # ---- multi-account: alts ----------------------------------------------
     #
     # The main is the Run target's account; every other account whose type is
@@ -3897,7 +3978,10 @@ class AppBridge(QObject):
             )
 
         def make_monitor(token: str, channel: int, on_parsed: Any) -> ChannelMonitor:
-            return ChannelMonitor(token=token, channel_id=channel, on_parsed=on_parsed)
+            monitor = ChannelMonitor(token=token, channel_id=channel, on_parsed=on_parsed)
+            # The pool says so; this keeps its $p/$daily from trying it too.
+            monitor.on_login_refused = self._refused_tokens.add
+            return monitor
 
         pool = AccountPool(
             coordinator,
@@ -4686,7 +4770,7 @@ class AppBridge(QObject):
 
         async with lock:
             plans = plans_due(
-                self._accounts.accounts,
+                self._daily_accounts(),
                 prefer_account_id=self._run_account_id,
             )
             if not plans:
@@ -4738,7 +4822,7 @@ class AppBridge(QObject):
                 raise
             except Exception as exc:
                 self._append_activity_log(f"$p/$daily: {exc}")
-            delay = seconds_until_due(self._accounts.accounts)
+            delay = seconds_until_due(self._daily_accounts())
             if delay is None:
                 sleep_for = 30.0
             elif delay <= 0:
@@ -6713,7 +6797,11 @@ class AppBridge(QObject):
                 assert monitor is not None
                 self._on_status(f"Connecting to {resolved.label}…")
                 if not await monitor.start_background():
-                    self._on_status(f"Could not reach {resolved.label}")
+                    self._on_status(
+                        f"Discord refused the token for {resolved.label} — paste a new one on Accounts"
+                        if monitor.login_refused
+                        else f"Could not reach {resolved.label}"
+                    )
                     return
                 try:
                     await self._run_scope_command(

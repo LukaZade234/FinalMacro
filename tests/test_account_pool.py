@@ -691,7 +691,7 @@ def test_the_bridge_lets_a_late_alt_catch_up_at_the_batch_end(tmp_path):
     asyncio.run(go())
 
 
-def test_an_alts_lost_tu_is_sent_once_more(monkeypatch):
+def test_an_alts_lost_tu_is_sent_again(monkeypatch):
     import macro.account_pool as ap
 
     monkeypatch.setattr(ap, "TU_WAITS_SEC", (0.05, 0.05))
@@ -709,3 +709,76 @@ def test_an_alts_lost_tu_is_sent_once_more(monkeypatch):
 
     assert asyncio.run(go(1)) == (True, ["tu", "tu"])
     assert asyncio.run(go(9)) == (False, ["tu", "tu"])
+
+
+def _silent_pool(monkeypatch):
+    import macro.account_pool as ap
+
+    monkeypatch.setattr(ap, "TU_WAITS_SEC", (0.01, 0.01, 0.01))
+    monkeypatch.setattr(ap, "TU_WAITS_SILENT_SEC", (0.01,))
+    monkeypatch.setattr(ap, "OWN_COMMAND_GAP_SEC", 0)
+    return _kept_pool()
+
+
+def test_a_silent_alt_leaves_the_turns_and_is_back_at_its_first_answer(monkeypatch):
+    async def go():
+        t = _silent_pool(monkeypatch)
+        await t.pool.start([_spec("a1"), _spec("a2")], 1)
+        mon, session = t.mons["a1"], t.pool.sessions["a1"]
+        reply = mon.after_send
+        mon.after_send = lambda: reply() if len(mon.sent) > 4 else None
+        await t.pool.refresh_all()
+        assert mon.sent == ["tu"] * 3 and t.coord.alts == ["a2"]
+        assert not session.connected and session.alive
+        assert session.snapshot(0)["notice"]["detail"].startswith("Tries again at ")
+        await _until(lambda: "a1" in t.coord.alts)
+        assert mon.sent == ["tu"] * 5  # one lost background try, then the answer
+        assert session.notice() == {} and session.silent_since == ""
+        assert [s.account_id for s in t.pool.take_late()] == ["a1"]
+        await t.pool.stop()
+        return t.log
+
+    log = asyncio.run(go())
+    assert sum("no answer to $tu" in line for line in log) == 1
+    assert any("answers again" in line for line in log)
+
+
+def test_a_silent_alt_sits_out_until_the_next_session_after_its_tries(monkeypatch):
+    async def go():
+        t = _silent_pool(monkeypatch)
+        await t.pool.start([_spec("a1")], 1)
+        mon, session = t.mons["a1"], t.pool.sessions["a1"]
+        reply, mon.after_send = mon.after_send, None
+        await t.pool.refresh_all()
+        await _until(lambda: session.silent_task.done())
+        assert mon.sent == ["tu"] * 6  # three at the start, three in the background
+        assert [p for p in t.pauses if p >= 60] == [60.0, 120.0, 120.0]
+        assert "next rolls refresh" in session.notice()["detail"]
+        # Next session: one try, and an answer puts it straight back.
+        t.pool.session_over()
+        mon.after_send = reply
+        await t.pool.refresh_all()
+        assert mon.sent == ["tu"] * 7 and t.coord.alts == ["a1"]
+        await t.pool.stop()
+
+    asyncio.run(go())
+
+
+def test_a_silent_alt_that_drops_or_is_released_stops_asking(monkeypatch):
+    async def go():
+        t = _silent_pool(monkeypatch)
+
+        async def slow(sec):
+            await _real_sleep(0.001 if sec < 60 else 30)
+
+        t.pool._keeper_sleep = slow
+        await t.pool.start([_spec("a1")], 1)
+        t.mons["a1"].after_send = None
+        await t.pool.refresh_all()
+        task = t.pool.sessions["a1"].silent_task
+        assert not task.done()
+        await t.pool.release_for_notifications()
+        assert task.done() and t.pool.sessions["a1"].link == "standby"
+        await t.pool.stop()
+
+    asyncio.run(go())

@@ -17,6 +17,7 @@ Item {
 
     // Mudae › checks, from the settings warning box.
     signal openChecks()
+    signal openAccounts()
 
     // Run-status panels folded to their title line (session state, not persisted).
     property bool saverFolded: false
@@ -406,6 +407,11 @@ Item {
                     height: Math.max(implicitHeight, railFlick.height)
                     spacing: 11
 
+                    TokenNotice {
+                        Layout.fillWidth: true
+                        onOpened: page.openAccounts()
+                    }
+
                     PreflightNotice {
                         Layout.fillWidth: true
                         onOpened: page.openChecks()
@@ -413,6 +419,7 @@ Item {
 
                     ConsoleAltsBlock {
                         Layout.fillWidth: true
+                        onOpenAccounts: page.openAccounts()
                         runModel: run
                     }
 

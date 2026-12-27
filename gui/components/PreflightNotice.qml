@@ -1,6 +1,4 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import gui 1.0
 
 /*
@@ -11,19 +9,20 @@ import gui 1.0
     tell haven't been fetched here. Settings that merely differ stay on the
     Mudae page.
 */
-Rectangle {
+NoticeBox {
     id: notice
-
-    signal opened()
 
     property var report: ({})
 
     readonly property var counts: report.counts || ({})
     readonly property int toFix: counts.bad || 0
     readonly property bool unread: toFix === 0 && (counts.unread || 0) > 0
-    readonly property color tone: toFix > 0 ? Theme.bad : Theme.warn
-
-    readonly property string detail: {
+    tone: toFix > 0 ? Theme.bad : Theme.warn
+    title: toFix > 0
+        ? toFix + (toFix === 1 ? " setting" : " settings") + " to fix"
+        : "Settings not checked"
+    action: "Open checks"
+    detail: {
         if (toFix > 0)
             return (report.checks || [])
                 .filter(function (c) { return c.status === "bad" })
@@ -50,44 +49,4 @@ Rectangle {
     Component.onCompleted: refresh()
 
     visible: toFix > 0 || unread
-    implicitHeight: body.implicitHeight + 20
-    radius: Theme.radiusSm
-    color: Theme.fade(tone, 0.09)
-    border.width: 1
-    border.color: tone
-
-    ColumnLayout {
-        id: body
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 10
-        spacing: 3
-
-        Label {
-            Layout.fillWidth: true
-            text: notice.toFix > 0
-                ? notice.toFix + (notice.toFix === 1 ? " setting" : " settings") + " to fix"
-                : "Settings not checked"
-            color: notice.tone
-            font.pixelSize: Theme.sizeBody
-            font.weight: Font.DemiBold
-            wrapMode: Text.WordWrap
-        }
-
-        Label {
-            Layout.fillWidth: true
-            text: notice.detail
-            color: Theme.dim
-            font.pixelSize: Theme.sizeSmall
-            wrapMode: Text.WordWrap
-        }
-
-        ThemedButton {
-            Layout.topMargin: 4
-            implicitHeight: 28
-            text: "Open checks"
-            onClicked: notice.opened()
-        }
-    }
 }

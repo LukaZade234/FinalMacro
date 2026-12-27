@@ -69,13 +69,20 @@ LINK_OFF = "off"
 LINK_CONNECTING = "connecting"
 LINK_SYNCING = "reading $tu"
 LINK_UP = "up"
+LINK_SILENT = "no answer from Mudae"
 LINK_DOWN = "offline"
 LINK_STANDBY = "standby"
 LINK_NO_TOKEN = "no token"
 LINK_REFUSED = "token refused"
 TU_REPLY_TIMEOUT_SEC = 12.0
-# An alt's own $tu: sent once more when the first got lost (replies take 1-3 s).
-TU_WAITS_SEC = (6.0, 6.0)
+# An alt's own $tu, sent again after each wait: a command that hits a rate limit
+# or that Mudae just missed normally works a moment later.
+TU_WAITS_SEC = (3.0, 3.0, 6.0)
+# A single try, for an alt that was silent before. Replies can take 4 s.
+TU_WAITS_SILENT_SEC = (4.0,)
+# After that, more tries while the main rolls: 1, 3 and 5 minutes in. Then the
+# alt sits out until the next rolls refresh.
+SILENT_RETRY_SEC = (60.0, 120.0, 120.0)
 # Mudae answers $mmk= at once when there is a harem and stays silent when
 # there is none, so a quiet wait this long means "empty", not "lost".
 HAREM_SILENCE_SEC = 5.0
@@ -114,6 +121,13 @@ class AltSession:
     keeper: asyncio.Task[None] | None = None
     # Set once the first connection attempt has ended, either way.
     first_try: asyncio.Event = field(default_factory=asyncio.Event)
+    # Connected, but Mudae doesn't answer it: local "HH:MM" it started, the
+    # task that keeps asking, and the "HH:MM" of its next try ("" = none left).
+    silent_since: str = ""
+    silent_task: asyncio.Task[None] | None = None
+    next_try: str = ""
+    # Local "HH:MM" its connection was lost or first failed.
+    down_since: str = ""
     user_id: int | None = None
     # The alt's Discord *username*, as its own $tu opens with it. Transfer
     # prompts use the same name ("**lukijade**, do you really want to give …"),
@@ -151,7 +165,43 @@ class AltSession:
     def link_text(self) -> str:
         if self.connected:
             return self.status
-        return LINK_DOWN if self.link == LINK_UP else self.link
+        return LINK_DOWN if self.link in (LINK_UP, LINK_SILENT) else self.link
+
+    @property
+    def alive(self) -> bool:
+        """Its gateway is up, whether or not Mudae answers it."""
+        return self.link in (LINK_UP, LINK_SILENT) and bool(
+            getattr(self.monitor, "is_connected", True)
+        )
+
+    def notice(self) -> dict[str, str]:
+        """The Run page's box for an alt that can't help right now, or {}."""
+        if self.link == LINK_REFUSED:
+            return {
+                "tone": "bad",
+                "title": "Discord refused its token",
+                "detail": "Paste a new one on Accounts, then turn Alts off and on.",
+                "action": "accounts",
+            }
+        if self.link == LINK_SILENT and self.alive:
+            when = (
+                f"Tries again at {self.next_try}."
+                if self.next_try
+                else "Sits out until the next rolls refresh."
+            )
+            return {
+                "tone": "warn",
+                "title": f"no answer since {self.silent_since}",
+                "detail": f"{when} The main carries on.",
+            }
+        if self.link_text == LINK_DOWN:
+            since = f"Since {self.down_since}. " if self.down_since else ""
+            return {
+                "tone": "mute",
+                "title": "offline · reconnecting",
+                "detail": f"{since}The main carries on.",
+            }
+        return {}
 
     def names(self) -> list[str]:
         names = [self.mudae_name, *self.state.own_usernames]
@@ -167,6 +217,7 @@ class AltSession:
             "tier": tier_of(self.spec.rules),
             "connected": self.connected,
             "status": self.link_text,
+            "notice": self.notice(),
             "claim_available": st.claim_available,
             "claim_cooldown_minutes": st.claim_cooldown_minutes,
             "power_percent": st.power_percent,
@@ -186,6 +237,11 @@ class AltSession:
             "kakera_from_main_rolls": self.kakera_from_main_rolls,
             "claimed_for_main": list(self.claimed_for_main),
         }
+
+
+def _clock_text(ahead: float = 0.0) -> str:
+    """Local "HH:MM", ``ahead`` seconds from now (the feed's clock is local)."""
+    return (dt.datetime.now() + dt.timedelta(seconds=ahead)).strftime("%H:%M")
 
 
 class AccountPool:
@@ -296,6 +352,8 @@ class AccountPool:
                 up_at = time.monotonic()
                 await self._until_dropped(session)
                 down_since = time.monotonic()
+                await self._end_silent_tries(session)
+                session.down_since = _clock_text()
                 self._set_link(session, LINK_DOWN)
                 self._log(f"Alts: {name} lost its connection — reconnecting")
                 if down_since - up_at >= STABLE_SEC:
@@ -304,7 +362,7 @@ class AccountPool:
             elif getattr(session.monitor, "login_refused", False):
                 self._set_link(session, LINK_REFUSED)
                 self._log(
-                    f"Alts: {name} — Discord refused its token. Fix it on Accounts, "
+                    f"Alts: {name} — Discord refused its token. Paste a new one on Accounts, "
                     "then turn Alts off and on"
                 )
                 return
@@ -312,6 +370,7 @@ class AccountPool:
                 self._set_link(session, LINK_DOWN)
                 if down_since is None:
                     down_since = time.monotonic()
+                    session.down_since = _clock_text()
                 if fails == 0:
                     why = str(getattr(session.monitor, "last_transport_error", "") or "")
                     self._log(
@@ -350,10 +409,64 @@ class AccountPool:
             try:
                 # Its queue is left alone: an action cut short by the drop may
                 # still be waiting on a reply there.
-                await self._ask_tu(session, drain=False)
+                answered = await self._ask_tu(session, drain=False)
             except Exception as exc:  # noqa: BLE001 - the keeper must go on
                 self._log(f"Alts: {session.spec.name} $tu failed ({exc})")
+                answered = False
+            if not answered and not session.actions.maintenance.pending:
+                self._went_silent(session)
+                return
         self._set_link(session, LINK_UP)
+
+    # ---- connected, but Mudae doesn't answer -----------------------------
+
+    def _went_silent(self, session: AltSession) -> None:
+        """Every try of its ``$tu`` went unanswered: out of the turn order, and
+        asked again in the background while the session lasts."""
+        name = session.spec.name
+        if session.silent_since:
+            self._log(f"Alts: {name} — still no answer (since {session.silent_since})")
+        else:
+            session.silent_since = _clock_text()
+            self._log(f"Alts: {name} — no answer to $tu, trying again while the main rolls")
+        session.next_try = ""
+        self._set_link(session, LINK_SILENT)
+        if session.silent_task is not None:
+            session.silent_task.cancel()  # a leftover from the session before
+        if self._session_open:
+            session.next_try = _clock_text(SILENT_RETRY_SEC[0])
+            session.silent_task = asyncio.get_running_loop().create_task(self._silent_tries(session))
+
+    async def _silent_tries(self, session: AltSession) -> None:
+        for i, pause in enumerate(SILENT_RETRY_SEC):
+            session.next_try = _clock_text(pause)
+            self._on_change()
+            await self._keeper_sleep(pause)
+            if session.link != LINK_SILENT:
+                return  # asked from elsewhere, or its connection went
+            if not self._session_open:
+                break
+            try:
+                answered = session.alive and await self._ask_tu(
+                    session, drain=False, waits=TU_WAITS_SILENT_SEC
+                )
+            except Exception as exc:  # noqa: BLE001 - the next try may work
+                self._log(f"Alts: {session.spec.name} $tu failed ({exc})")
+                answered = False
+            if answered:
+                session.late = True  # its once-a-day steps: at the batch end
+                return
+        session.next_try = ""
+        if session.link == LINK_SILENT and self._session_open:
+            self._log(f"Alts: {session.spec.name} — still no answer, sits out until the next rolls refresh")
+        self._on_change()
+
+    async def _end_silent_tries(self, session: AltSession) -> None:
+        task, session.silent_task = session.silent_task, None
+        session.next_try = ""
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.wait({task}, timeout=0.5)
 
     async def _until_dropped(self, session: AltSession) -> None:
         """Returns once the gateway has been down for :data:`RESUME_GRACE_SEC`."""
@@ -390,6 +503,7 @@ class AccountPool:
             # (``ChannelMonitor.stop_background``).
             keeper.cancel()
             await asyncio.wait({keeper}, timeout=0.5)
+        await self._end_silent_tries(session)
         if session.link in (LINK_NO_TOKEN, LINK_REFUSED) and link == LINK_STANDBY:
             return  # nothing to bring back next session
         session.link = link
@@ -484,16 +598,23 @@ class AccountPool:
 
     async def refresh_status(self, session: AltSession) -> bool:
         """``$tu`` for one alt, through the lane; True when it answered."""
-        if not session.connected:
+        if not session.alive:
             return False
-        return await self._ask_tu(session)
+        waits = TU_WAITS_SILENT_SEC if session.silent_since else TU_WAITS_SEC
+        if await self._ask_tu(session, waits=waits):
+            return True
+        if session.alive and not session.actions.maintenance.pending:
+            self._went_silent(session)
+        return False
 
-    async def _ask_tu(self, session: AltSession, *, drain: bool = True) -> bool:
+    async def _ask_tu(
+        self, session: AltSession, *, drain: bool = True, waits: tuple[float, ...] | None = None
+    ) -> bool:
         if drain:
             session.actions.drain_queue()
         session.actions.maintenance.clear()
         parsed = None
-        for wait in TU_WAITS_SEC:
+        for wait in waits or TU_WAITS_SEC:
             await self.own_gap(session)
             await session.actions.send_command("tu", prefix=session.spec.config.prefix)
             session.last_command_at = time.monotonic()
@@ -501,14 +622,22 @@ class AccountPool:
             if parsed is not None or session.actions.maintenance.pending:
                 break
         if parsed is None:
-            why = "Mudae is under maintenance" if session.actions.maintenance.pending else "timeout"
-            self._log(f"Alts: {session.spec.name} $tu — {why}")
+            if session.actions.maintenance.pending:
+                self._log(f"Alts: {session.spec.name} $tu — Mudae is under maintenance")
+            else:
+                # Nothing came, so nothing else will clear the lane's hold.
+                session.actions.release_hold()
             return False
         session.actions.maintenance.reset()
         user = str(parsed.fields.get("tu_user") or "").strip()
         if user:
             session.mudae_name = user
         apply_tu_fields(session.state, parsed.fields)
+        was_silent, session.silent_since = session.silent_since, ""
+        if session.link == LINK_SILENT:
+            self._set_link(session, LINK_UP)
+        if was_silent:
+            self._log(f"Alts: {session.spec.name} answers again (silent since {was_silent})")
         self._on_change()
         return True
 
@@ -518,7 +647,7 @@ class AccountPool:
         Opens the session: an alt that comes up from here on asks for itself.
         """
         self._session_open = True
-        for session in self.connected_sessions():
+        for session in [s for s in self.sessions.values() if s.alive]:
             session.late = False
             if not await self.refresh_status(session) and session.actions.maintenance.pending:
                 break  # the others would only be told the same
