@@ -472,7 +472,8 @@ again. Power regenerates 1% every 3 minutes. `$dk` snaps the bar to
 ### What a kakera button pays
 
 Fitted 2026-12-26 on 1,974 of the main's single-colour clicks since 2026-11-11
-(all but 2 reproduced to the kakera). Not used by any rule yet.
+(all but 2 reproduced to the kakera). `macro/kakera_value.py` is the formula in
+code; no rule uses it yet. It also reads the event rate off a purple payout.
 
 ```
 base × key factor × (1 + $bk + shop 8) × (1 + starwish) × (1 + premium) × server bonus × event
@@ -510,8 +511,13 @@ base × key factor × (1 + $bk + shop 8) × (1 + starwish) × (1 + premium) × s
   really is `primary`; `data/chaos_log.json` keeps `button_style` to check it.
 - **Events** multiply the final value. Christmas 2026 is +50% on kakera buttons,
   25 December 08:00 to 29 December 08:00 (the owner's local time); `$dk` and
-  `$bku` are unaffected. No sheet shows it, so read the current rate off a
-  purple click, whose base never varies.
+  `$bku` are unaffected. No sheet shows it, so it is read off the payouts: a
+  purple's base never varies, and a click logged with its roll has only the
+  rate left unknown (`kakera_value.rates_now`).
+- **Player Premium** is the +15%. When it ran out overnight (2026-12-27), the
+  next 16 orange and red clicks fitted only without it. The same payouts show
+  it, so `sheet_is_stale` can say the saved `$bonus` is out of date. Each click
+  is logged with its `situation` and the `bonuses` stored at the time.
 
 Untested on the alts: the logs held no alt clicks to compare.
 
@@ -2320,6 +2326,13 @@ because that is the shape every sheet fetch already files into.
 say *where a bonus comes from* (`$kt`, `$kl`, `$op`, `$shop`, premium,
 spheres clicked). Those suffixes are source tags. Sending them does not
 edit the sheet.
+
+**A bonus you don't have is not printed.** Without Player Premium the `$dk`
+cooldown, `$mk` and wishseries lines are gone, not zero, so a complete new sheet
+replaces the stored one. It comes as two messages: the first has rolls per hour,
+the last `$oh daily bonus` / megaspheres. Until the last one arrives, the old
+values stay underneath (`ServerProfileStore._bonus_with`). No `$dk` line means
+the default 20h.
 
 The GUI fetches `$settings`, `$ov`, `$bonus`, and `$shop` onto a channel profile.
 Parsers: `mudae/parsers/settings.py`, `ov.py`, `bonus.py`, `shop.py` (catalogs in

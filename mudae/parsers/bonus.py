@@ -520,6 +520,20 @@ def merge_bonus_fields(*parts: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Mudae sends the sheet as two messages. Their "part" labels depend on how the
+# reply was matched to a command, so tell the halves apart by what they hold.
+_FIRST_PART_KEY = "rolls_per_hour"
+_LAST_PART_KEYS = ("oh_daily", "megaspheres")
+
+
+def bonus_sheet_starts(fields: dict[str, Any]) -> bool:
+    return _FIRST_PART_KEY in fields
+
+
+def bonus_sheet_ends(fields: dict[str, Any]) -> bool:
+    return any(key in fields for key in _LAST_PART_KEYS)
+
+
 def parse_bonus(
     content: str,
     *,

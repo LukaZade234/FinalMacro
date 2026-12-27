@@ -45,6 +45,7 @@ from macro.rule_eval import (
 from macro.state import AccountState
 from mudae.buttons import is_claim_button, is_doubled_chaos_button, is_kakera_button
 from mudae.chaos_capture import arm_idle_watch, begin_window, bind_notify, close_open_window
+from mudae.click_situation import forget_click, note_click
 from mudae.types import MessageKind, MudaeMessageSnapshot, ParseResult
 
 _CHAOS_EMOJI = "kakeraC"
@@ -354,6 +355,11 @@ class KakeraReactor:
                 button_style=choice.style,
                 doubled=doubled,
             )
+        # The payout message doesn't say what the roll was; the log needs it.
+        colour = choice.emoji or ""
+        noted = character == self._react_character
+        if noted:
+            note_click(colour, self._react_fields)
         confirmed = False
         wait_timed_out = False
         try:
@@ -524,6 +530,8 @@ class KakeraReactor:
                         )
                 return _KakeraClickResult(True, wait_timed_out)
         finally:
+            if noted and not confirmed:
+                forget_click(colour)
             if chaos and not confirmed:
                 close_open_window("click_unconfirmed")
 

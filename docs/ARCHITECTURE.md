@@ -105,6 +105,7 @@ Statistics, Debug, Settings. (`Utilities` was absorbed into Advisor.) Boxed's `a
 | `chaos_followup.py` | Extra hourly rolls + discounted chaos-kakera power cost |
 | `claim_window.py` | Final-hour test (claim reset == rolls reset) |
 | `force_divorce.py` | The force-divorce farm's policy, with no I/O: which character is the target, and whether it may be divorced yet. Holds the two invariants the method turns on — a claim slot must be **in hand before** the divorce (an unowned top character is exposed to everyone), and nothing but the target is claimed all day. `allows_claim` is the gate `PostRollHandler` takes, which covers every claim path including the chaos wish spawn |
+| `kakera_value.py` | What a kakera button should pay, from `$bonus` / `$shop` / `$settings`: the formula step by step, the event rate read off a purple payout, and logged clicks against their own situation. Feeds Advisor › Kakera (`kakeraValuesJson`, `KakeraValueView.qml`); no click rule uses it yet. The reactor notes each roll in `mudae/click_situation.py` and the bridge stores it on the payout |
 | `rt_manager.py` / `dk_manager.py` / `reaction_power.py` | `$rt`, `$dk`, power bar |
 | `sheet_caps.py` | Run-channel `$bonus` power max + kakera click cost, `$shop` perk 9 cap |
 | `account_dailies.py` / `account_daily_runtime.py` | Account-global `$p` / `$daily` timing and send |

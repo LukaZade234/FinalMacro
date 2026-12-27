@@ -20,6 +20,7 @@ Item {
     readonly property var sections: [
         { label: "$bw", component: bwSection },
         { label: "Key EV", component: keySection },
+        { label: "Kakera", component: kakeraSection },
         { label: "Wishlist", component: wishlistSection },
         { label: "Lists", component: listsSection },
         { label: "Formatter", component: formatterSection }
@@ -85,6 +86,13 @@ Item {
     Component {
         id: keySection
         KeyEvView {
+            channelProfileId: scope.channelProfileId
+            accountId: scope.accountId
+        }
+    }
+    Component {
+        id: kakeraSection
+        KakeraValueView {
             channelProfileId: scope.channelProfileId
             accountId: scope.accountId
         }

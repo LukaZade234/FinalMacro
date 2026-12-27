@@ -230,6 +230,12 @@ def record_kakera_earning(
     # averages can tell a doubled payout from a high one.
     if fields.get("chaos_doubled"):
         entry["chaos_doubled"] = True
+    # The roll it was clicked on, so the payout can be checked against what it
+    # should have been (``macro/kakera_value.py``).
+    if fields.get("situation"):
+        entry["situation"] = dict(fields["situation"])
+    if fields.get("bonuses"):
+        entry["bonuses"] = dict(fields["bonuses"])
     event_log.append("kakera", entry)
     return entry
 

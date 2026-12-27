@@ -16,7 +16,38 @@ The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$w
 
 - **`$mk` kakera can be free** (1 in 12, green background, only you can click it). Low priority; do it with `$mk` support.
 
-**Kakera value model** — formula found and checked 2026-12-26 (`MUDAE_LOGIC.md` › *What a kakera button pays*). Still to do: wire it in, and count kakera from `$kl` and chaos kakeraloots in Statistics.
+**Kakera value model** — formula found and checked 2026-12-26 (`MUDAE_LOGIC.md` › *What a kakera button pays*). `macro/kakera_value.py` computes it (2,097 of 2,104 logged payouts fit). Advisor › Kakera shows it (built 2026-12-26), and each main click now logs its keys, starwish and perk 8 (`situation`). Still to do: using it to choose clicks, and count kakera from `$kl` and chaos kakeraloots in Statistics.
+
+**Smart kakera claimer** — in progress; replayed 2026-12-27, mockup next. Optional and off by default. It must count what the Advisor page leaves out:
+
+- **Shop perk 7's double** (20% at level 10, perk-7 chaos only). A chaos button on screen already shows whether it is doubled (blue), so value it at ×2 or ×1. Use the average (×1.2, `RollContext.perk7`) only for chaos still to come. First confirm live that blue really is style `primary`.
+- **Chaos's extras**: rolls, spheres and power discounts, which a double also doubles (not spawns or the discount).
+- **Spheres on kakera buttons** (`$op` 5), doubled on perk-8 buttons after the day's 40 clicks (`$op` 8).
+- **Perk 8**: half power, the 40-click budget, and shop perk 8's boost and starwish share.
+- **Current bonuses**: value buttons with the event and premium the payouts show (`kakera_value.rates_now`), and warn when `sheet_is_stale`.
+
+**Perk 8 is one chance a day**: a character has it only on its first roll of the UTC day (361 of 362 perk-8 rolls logged in November and December), so a skipped one is lost. It works like perk 9: a table over the perk-8 buttons still to come and the clicks left says what a click is worth saving for. Once the 40 are used, those first rolls give double spheres at full price instead.
+
+**Power** gets a price per 1%: the last 4 days' buttons, scaled to the next 72 hours of rolls, against the power that will come back in that time (bar, regeneration, `$dk`). Buttons right at the price are taken while the bar is ahead of a straight line down to empty when `$dk` returns, or while one is in stock.
+
+Replay, as a share of an upper limit with hindsight (27 December bonuses, no premium or event, 20h `$dk`). Settings were chosen on November and December only; August to October are the check:
+
+| Rolls | Nov-Dec: now | red + rainbow* | smart | Aug-Oct: now | red + rainbow* | smart |
+| ----- | --- | --- | --- | --- | --- | --- |
+| every logged roll | 58% | 85% | 87% | 50% | 57% | 77% |
+| at most 132 an hour | 59% | 82% | 89% | 52% | 54% | 76% |
+| 5 separate hours a day | 62% | 50% | 76% | 65% | 44% | 73% |
+| 3 evening hours | 58% | 51% | 68% | 63% | 34% | 73% |
+
+\* plus light, chaos and dark on perk-8 rolls. Assumed: average payouts, a flat 25k per chaos for the kakera it goes on to give, any character ever seen with perk 8 has it every day.
+
+**Set aside power for perk 8** (tested after the table above): taking the expected perk-8 clicks of the next 72 hours (up to 40 a day at 7.5%) out of the power before pricing normal clicks gave 0-15% more and roughly halved the perk-8 clicks it couldn't pay for on most volumes. Smart then scores 87 / 89 / 78 / 78% (Nov-Dec) and 81 / 79 / 77 / 76% (Aug-Oct). Build it this way. A separate rule for a bar about to cap added nothing: the price already falls as the bar fills.
+
+**Small accounts** (made-up rolls, 5-20 an hour, 100% or 40% a click, few or no keys, no perk 8): between 9% below and 8% above the best fixed list for that volume, and the best list changes with volume. No perk 8 or `$shop` must simply mean those parts are off. Until enough buttons are logged, start from general colour rates rather than an empty history. Check on the alts' real rolls.
+
+**Spheres** are not a priority for the owner (shop is maxed). Valuing the doubled ones at 100 kakera each cost up to 12% of the kakera for 2-7% more spheres, so they are left out; a sphere-focused mode could come later. Never take yellow for spheres.
+
+**Decided 2026-12-27:** while on, it replaces the colour lists, apart from an optional "never click" list. Alts keep taking what the main skips.
 
 **Full daily autonomy** — ~~automatic `$kl`~~ shipped (preset › Expert › Kakera loots: once a day with the start-of-day steps before any rolling, or every hour after each roll session; never in `$us` mode). Minigames already auto-play at start and reset and skip exhausted games, and `$p`/`$daily` run on their own; anything else still manual should be listed before it is built. The **auto sphere/kakera investor** is blocked on one hand-typed invest exchange (command syntax and reply). Phase D and achievements only matter if multi-account or a leaderboard is actually wanted.
 

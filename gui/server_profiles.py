@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -13,7 +14,10 @@ from gui.sheet_store import (
     read_sheet,
     write_sheet,
 )
-from mudae.parsers.bonus import merge_bonus_fields
+from mudae.parsers.bonus import bonus_sheet_ends, bonus_sheet_starts, merge_bonus_fields
+
+# The second half of a ``$bonus`` reply follows the first within seconds.
+_BONUS_HALVES_SEC = 30.0
 
 
 def _new_id() -> str:
@@ -113,6 +117,31 @@ class ServerProfileStore:
         # Who a pre-split ``$bonus`` / ``$shop`` blob is credited to. Set by the
         # GUI from the accounts store; blank means no sheet is ever inferred.
         self.main_account_id: str = ""
+        # ``$bonus`` replies whose last message hasn't come yet.
+        self._bonus_halves: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+    def _bonus_with(
+        self, stored: dict[str, Any], fields: dict[str, Any], key: tuple[str, str]
+    ) -> dict[str, Any]:
+        """The sheet after one more ``$bonus`` message.
+
+        Mudae leaves out a line whose bonus is gone (``$dk``'s shorter cooldown
+        without Player Premium), so a complete new sheet replaces the old one.
+        Until its last message arrives the old values stay underneath.
+        """
+        now = time.monotonic()
+        if bonus_sheet_starts(fields):
+            fresh = merge_bonus_fields(fields)
+        else:
+            stamp, first = self._bonus_halves.pop(key, (0.0, {}))
+            if not first or now - stamp > _BONUS_HALVES_SEC:
+                return merge_bonus_fields(stored, fields)
+            fresh = merge_bonus_fields(first, fields)
+        if bonus_sheet_ends(fresh):
+            self._bonus_halves.pop(key, None)
+            return fresh
+        self._bonus_halves[key] = (now, fresh)
+        return merge_bonus_fields(stored, fresh)
 
     def account_sheet(
         self,
@@ -376,12 +405,11 @@ class ServerProfileStore:
             # being dropped — it reads back as ``inferred``.
             owner = str(account_id or "").strip() or self.main_account_id
             if kind == "bonus":
-                # ``$bonus`` arrives in two parts (1/2 then 2/2), so merge onto
-                # what *this account* already has, never onto another's.
+                # Onto what *this account* already has, never onto another's.
                 previous = self.account_sheet(channel, "bonus", account_id=owner)
-                merged = merge_bonus_fields(dict(previous.fields), fields)
+                merged = self._bonus_with(dict(previous.fields), fields, (channel.id, owner))
                 if not owner:
-                    channel.bonus = merge_bonus_fields(channel.bonus, fields)
+                    channel.bonus = merged
                     if summary:
                         channel.bonus_summary = summary
                 else:

@@ -56,6 +56,8 @@ SCOPE_FETCH_COMMANDS: dict[str, str] = {
     "sheets": "$bonus · $shop · $ov",
     # The two sheets Mudae › checks compares, 1 s apart.
     "checks": "$settings · $ov",
+    # What Advisor › Kakera is worked out from, 1 s apart.
+    "kakera": "$bonus · $shop · $settings",
     # Advisor › Lists › Send: clear a list and add a preset back. Not a fetch,
     # but it needs the same routes (send / hop / temporary) and busy gate.
     "listsend": "list send",

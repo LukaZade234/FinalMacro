@@ -65,6 +65,7 @@ from macro.minigames import PlayAllMinigames
 from macro.kakera_loot import KakeraLootRunner
 from macro.state import AccountState, MacroPhase
 from mudae.discord_reader import ChannelMonitor
+from mudae.parsers.bonus import bonus_sheet_ends
 from mudae.parsers.bonus_catalog import fields_to_bonus_display_dict
 from mudae.parsers.settings import SETTINGS_FIELD_KEYS
 from mudae.parsers.limroul_catalog import (
@@ -888,6 +889,129 @@ class AppBridge(QObject):
         )
         self._persist()
         self.bwOptionsChanged.emit()
+
+    @Slot(str, str, str, result=str)
+    def kakeraValuesJson(self, channel_profile_id: str, account_id: str, situation: str) -> str:
+        """Advisor › Kakera: what each colour should pay in one situation.
+
+        ``situation`` is JSON: ``keys``, ``kind`` (``starwish`` / ``wish`` /
+        ``other``), ``perk8`` and ``event`` (0 = use the detected rate).
+        """
+        import datetime as dt
+        from dataclasses import replace
+
+        from macro.kakera_value import (
+            KakeraBonuses,
+            RollContext,
+            compare_clicks,
+            rates_now,
+            sheet_is_stale,
+            value_rows,
+        )
+        from macro.perk8_power import kakera_base_cost_from_bonus
+
+        found = self._profiles.find_channel_by_profile_id(channel_profile_id)
+        if not found or not account_id:
+            return json.dumps({"rows": [], "missing": [], "stale_shop": False})
+        channel = found[1]
+        settings = dict(channel.settings or {})
+
+        def sheet(acc: str, kind: str) -> dict[str, Any]:
+            return self._profiles.account_sheet(channel, kind, account_id=acc).fields or {}
+
+        def clicks(acc: str) -> list[dict[str, Any]]:
+            rows = []
+            for row in self._event_days("kakera", acc, days=30)[0]:
+                if str(row.get("earn_method") or row.get("source") or "") != "kakera_click":
+                    continue
+                if str(row.get("channel_id") or "") != str(channel.channel_id):
+                    continue
+                try:
+                    stamp = dt.datetime.fromisoformat(str(row["recorded_at"])).timestamp()
+                    amount = int(row.get("amount") or 0)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                rows.append(
+                    {
+                        "t": stamp,
+                        "colour": str(row.get("kakera_type") or ""),
+                        "amount": amount,
+                        "doubled": bool(row.get("chaos_doubled")),
+                        "situation": row.get("situation"),
+                        "bonuses": row.get("bonuses"),
+                    }
+                )
+            return rows
+
+        bonus, shop = sheet(account_id, "bonus"), sheet(account_id, "shop")
+        base = KakeraBonuses.from_sheets(bonus, shop, settings)
+        own = clicks(account_id)
+        # An event covers everybody, so the main's clicks speak for the alts.
+        event = None
+        now = dt.datetime.now(dt.timezone.utc).timestamp()
+        for acc in dict.fromkeys((account_id, self._profiles.main_account_id)):
+            if not acc:
+                continue
+            mine = acc == account_id
+            rates = base if mine else KakeraBonuses.from_sheets(
+                sheet(acc, "bonus"), sheet(acc, "shop"), settings
+            )
+            seen = own if mine else clicks(acc)
+            found_rates = rates_now(seen, rates, now)
+            if found_rates is not None:
+                event = found_rates[0]
+                break
+        try:
+            read_at = dt.datetime.fromisoformat(
+                self._profiles.account_sheet(channel, "bonus", account_id=account_id).read_at
+            ).timestamp()
+        except ValueError:
+            read_at = 0.0
+        try:
+            pick = json.loads(situation or "{}")
+        except ValueError:
+            pick = {}
+        kind = str(pick.get("kind") or "starwish")
+        perk8 = bool(pick.get("perk8"))
+        ctx = RollContext(
+            keys=int(pick.get("keys") or 0),
+            starwish=kind == "starwish",
+            perk8=perk8,
+            upgraded=kind != "other",
+            starwish_share=perk8 and kind == "wish",
+        )
+        chosen = float(pick.get("event") or 0) or event or 1.0
+        eight = (shop.get("perks") or {}).get("8") or {}
+        return json.dumps(
+            {
+                "rows": value_rows(
+                    replace(base, event=chosen),
+                    ctx,
+                    base_cost=kakera_base_cost_from_bonus(bonus.get("power_cost_per_kakera_button")),
+                    clicks=compare_clicks(own, base),
+                ),
+                "event": event,
+                "used_event": chosen,
+                "bonuses": {
+                    "button": base.button,
+                    "perk8": base.perk8,
+                    "starwish": base.starwish,
+                    "starwish_share": base.starwish_share,
+                    "premium": base.premium,
+                    "server": base.server,
+                    "light_pieces": base.light_pieces,
+                },
+                "missing": [
+                    f"${name}"
+                    for name, fields in (("bonus", bonus), ("shop", shop), ("settings", settings))
+                    if not fields
+                ],
+                # Payouts since the last fetch no longer match the sheet.
+                "stale_bonus": bool(bonus) and sheet_is_stale(own, base, read_at),
+                # Read before Mudae added perk 8's second line.
+                "stale_shop": bool(int(eight.get("level") or 0)) and "starwish_share_pct" not in eight,
+            }
+        )
 
     def _event_days(self, kind: str, account_id: str, days: int = 14):
         """Rows of ``kind`` from the trailing window, with the days they span."""
@@ -2927,6 +3051,20 @@ class AppBridge(QObject):
             Qt.ConnectionType.QueuedConnection,
         )
 
+    def _kakera_bonuses_now(self, discord_channel_id: int) -> dict[str, float]:
+        """The run account's stored bonuses, to log beside a kakera click."""
+        from macro.kakera_value import KakeraBonuses
+
+        found = self._profiles.find_channel_by_discord_id(discord_channel_id)
+        if not found or not self._run_account_id:
+            return {}
+        channel = found[1]
+        bonus, shop = (
+            self._profiles.account_sheet(channel, kind, account_id=self._run_account_id).fields
+            for kind in ("bonus", "shop")
+        )
+        return KakeraBonuses.from_sheets(bonus, shop, channel.settings).logged() if bonus else {}
+
     def _try_record_kakera_earning(
         self,
         snapshot: MudaeMessageSnapshot,
@@ -2969,6 +3107,13 @@ class AppBridge(QObject):
 
             if take_doubled_claim():
                 parsed.fields["chaos_doubled"] = True
+        if method == "kakera_click":
+            from mudae.click_situation import take_click
+
+            situation = take_click(str(parsed.fields.get("kakera_type") or ""))
+            if situation:
+                parsed.fields["situation"] = situation
+                parsed.fields["bonuses"] = self._kakera_bonuses_now(snapshot.channel_id)
         record_kakera_earning(
             snapshot, parsed.fields, earn_method=method, amount=amount
         )
@@ -5749,11 +5894,18 @@ class AppBridge(QObject):
             if command == "listsend":
                 await self._send_mudae_list_for(actions, resolved, channel_profile_id)
                 return
-            if command in ("sheets", "checks"):
-                kinds = ("bonus", "shop", "ov") if command == "sheets" else ("settings", "ov")
+            sheet_sets = {
+                "bonus": ("bonus",),
+                "sheets": ("bonus", "shop", "ov"),
+                "checks": ("settings", "ov"),
+                "kakera": ("bonus", "shop", "settings"),
+            }
+            if command in sheet_sets:
+                kinds = sheet_sets[command]
                 missing = await self._fetch_sheet_set(actions, kinds)
+                name = "$bonus" if command == "bonus" else "Sheets"
                 self._on_status(
-                    f"Sheets · {resolved.label}" + (f" · no reply to ${', $'.join(missing)}" if missing else "")
+                    f"{name} · {resolved.label}" + (f" · no reply to ${', $'.join(missing)}" if missing else "")
                 )
                 return
             if command == "lists":
@@ -5793,6 +5945,8 @@ class AppBridge(QObject):
     ) -> list[str]:
         """Send each sheet command and wait for its reply; returns those unanswered.
 
+        A ``$bonus`` whose second message never comes counts as unanswered.
+
         Without ``file_as`` the sheet goes wherever ``_on_parsed`` / the
         temporary connection's handler attributes it. With it (an alt on its
         own pool connection) each reply this waiter took is filed under that
@@ -5815,14 +5969,16 @@ class AppBridge(QObject):
             if file_as:
                 self._file_sheet(got[0], got[1], file_as)
             fields = got[1].fields
-            if int(fields.get("parts") or 1) > int(fields.get("part") or 1):
+            if kind == "bonus" and not bonus_sheet_ends(fields):
                 # $bonus arrives in two messages; the second carries the
-                # sphere and kakera-button bonuses.
+                # sphere bonuses.
                 rest = await actions.wait_for(
                     lambda _s, p, k=kind: profile_kind_from_parse(p) == k,
                     timeout=6.0,
                 )
-                if rest is not None and file_as:
+                if rest is None:
+                    missing.append(f"{kind} (second half)")
+                elif file_as:
                     self._file_sheet(rest[0], rest[1], file_as)
         return missing
 

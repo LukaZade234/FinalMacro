@@ -306,7 +306,7 @@ def test_alt_sheet_set_files_each_reply_under_the_alt():
 
     bridge = AppBridge()
     replies = {
-        "bonus": [SimpleNamespace(kind="x", fields={"part": 1, "parts": 2}), SimpleNamespace(kind="x", fields={"part": 2, "parts": 2})],
+        "bonus": [SimpleNamespace(kind="x", fields={"part": 1, "parts": 1}), SimpleNamespace(kind="x", fields={"part": 2, "parts": 2, "oh_daily": {}})],
         "shop": [SimpleNamespace(kind="x", fields={})],
         "ov": [],
     }
