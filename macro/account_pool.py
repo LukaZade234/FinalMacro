@@ -74,6 +74,8 @@ LINK_STANDBY = "standby"
 LINK_NO_TOKEN = "no token"
 LINK_REFUSED = "token refused"
 TU_REPLY_TIMEOUT_SEC = 12.0
+# An alt's own $tu: sent once more when the first got lost (replies take 1-3 s).
+TU_WAITS_SEC = (6.0, 6.0)
 # Mudae answers $mmk= at once when there is a harem and stays silent when
 # there is none, so a quiet wait this long means "empty", not "lost".
 HAREM_SILENCE_SEC = 5.0
@@ -489,13 +491,20 @@ class AccountPool:
     async def _ask_tu(self, session: AltSession, *, drain: bool = True) -> bool:
         if drain:
             session.actions.drain_queue()
-        await self.own_gap(session)
-        await session.actions.send_command("tu", prefix=session.spec.config.prefix)
-        session.last_command_at = time.monotonic()
-        parsed = await session.actions.wait_for_tu(timeout=TU_REPLY_TIMEOUT_SEC)
+        session.actions.maintenance.clear()
+        parsed = None
+        for wait in TU_WAITS_SEC:
+            await self.own_gap(session)
+            await session.actions.send_command("tu", prefix=session.spec.config.prefix)
+            session.last_command_at = time.monotonic()
+            parsed = await session.actions.wait_for_tu(timeout=wait)
+            if parsed is not None or session.actions.maintenance.pending:
+                break
         if parsed is None:
-            self._log(f"Alts: {session.spec.name} $tu timeout")
+            why = "Mudae is under maintenance" if session.actions.maintenance.pending else "timeout"
+            self._log(f"Alts: {session.spec.name} $tu — {why}")
             return False
+        session.actions.maintenance.reset()
         user = str(parsed.fields.get("tu_user") or "").strip()
         if user:
             session.mudae_name = user
@@ -511,7 +520,8 @@ class AccountPool:
         self._session_open = True
         for session in self.connected_sessions():
             session.late = False
-            await self.refresh_status(session)
+            if not await self.refresh_status(session) and session.actions.maintenance.pending:
+                break  # the others would only be told the same
 
     def snapshot(self) -> list[dict[str, Any]]:
         order = self.coordinator.alts

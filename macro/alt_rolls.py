@@ -33,9 +33,12 @@ from macro.post_roll import RollRecord
 from mudae.live_feed import format_roll_line
 from mudae.types import MessageKind
 
-ROLL_REPLY_TIMEOUT_SEC = 15.0
-# Rolls in a row with no answer before the alt gives up for this batch.
-MAX_SILENT_ROLLS = 2
+# Waits for one roll's embed; the command is sent again between them. In the
+# main's logs 0.2% of rolls got no embed within 5 s, and nearly every resend was
+# answered within a second (301 of 138,961, October to December 2026).
+ROLL_WAITS_SEC = (5.0, 10.0)
+# Rolls lost for good (every wait silent) before the alt stops for this batch.
+MAX_MISSED_ROLLS = 2
 
 
 class AltRolls:
@@ -47,7 +50,7 @@ class AltRolls:
         log: Callable[[str], None] | None = None,
         farm_active: Callable[[], bool] | None = None,
         should_stop: Callable[[], bool] | None = None,
-        reply_timeout: float = ROLL_REPLY_TIMEOUT_SEC,
+        reply_waits: tuple[float, ...] = ROLL_WAITS_SEC,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     ) -> None:
         self._pool = pool
@@ -55,17 +58,20 @@ class AltRolls:
         self._log = log or (lambda _t: None)
         self._farm_active = farm_active or (lambda: False)
         self._should_stop = should_stop or (lambda: False)
-        self._timeout = reply_timeout
+        self._waits = tuple(reply_waits)
         self._sleep = sleep
         # True while an alt's rolls are landing: the main's connection sees
         # them too and must not book them as the main's.
         self.rolling = False
+        # Mudae went under maintenance during this batch: nobody rolls on.
+        self._maintenance = False
 
     async def batch_end(self) -> int:
         """Every alt that rolls, in turn order; how many characters they claimed."""
         claimed = 0
+        self._maintenance = False
         for session in list(self._pool.connected_sessions()):
-            if self._should_stop():
+            if self._should_stop() or self._maintenance:
                 break
             rules = session.spec.rules
             if not rules.enabled or not rules.rolls:
@@ -106,6 +112,50 @@ class AltRolls:
             return "no rolls left this hour"
         return ""
 
+    async def _one_roll(self, session: Any, command: str, seen: set[int]) -> tuple[Any, Any] | None:
+        """Send one roll and return its reply, sending again when it got lost.
+
+        Before a resend the channel itself is checked, so a roll that landed
+        without reaching this connection isn't rolled twice. ``None``: nothing
+        came, or Mudae is under maintenance (``actions.maintenance.pending``).
+        """
+        actions, name = session.actions, session.spec.name
+        first_id: int | None = None
+        for attempt, wait in enumerate(self._waits, start=1):
+            await self._pool.own_gap(session)
+            sent = await actions.send_command(command, prefix=session.spec.config.prefix)
+            session.last_command_at = time.monotonic()
+            if first_id is None and sent is not None:
+                # A slow answer to the first try counts for the second too.
+                first_id = int(sent)
+            if first_id is None:
+                return None
+            found = await actions.wait_for(
+                lambda s, p: not s.edited
+                and int(s.message_id) > first_id
+                and int(s.message_id) not in seen
+                and (p.kind == MessageKind.MAINTENANCE or is_roll_parse_result(p, roll_command=command)),
+                timeout=wait,
+            )
+            if found is not None and found[1].kind == MessageKind.MAINTENANCE:
+                self._maintenance = True
+                self._log(f"Alts: Mudae is under maintenance — {name} keeps its rolls for later")
+                return None
+            if found is None:
+                found = await actions.find_recent_roll(
+                    roll_command=command, after_id=first_id, ignore_ids=seen
+                )
+                if found is not None:
+                    self._log(f"Alts: {name} — the roll was already in the channel, not sending ${command} again")
+            if found is not None:
+                seen.add(int(found[0].message_id))
+                return found
+            if attempt < len(self._waits):
+                if self._should_stop() or not session.connected:
+                    return None
+                self._log(f"Alts: {name} — no roll after {wait:g}s, sending ${command} again")
+        return None
+
     @staticmethod
     def _stale(state: Any) -> bool:
         """Its ``$tu`` is missing, or a reset has passed since it was read."""
@@ -120,28 +170,23 @@ class AltRolls:
         self._log(f"Alts: {name} rolling its own ${command} (up to {state.rolls_left}) — first unclaimed")
         # The alt also saw the main's whole batch; none of it is an answer.
         actions.drain_queue()
-        rolled = silent = claimed = 0
+        actions.maintenance.clear()  # an outage from an earlier hour
+        seen: set[int] = set()
+        rolled = missed = claimed = 0
         while int(state.rolls_left or 0) > 0 and session.connected and not self._should_stop():
-            await self._pool.own_gap(session)
-            sent = await actions.send_command(command, prefix=config.prefix)
-            session.last_command_at = time.monotonic()
-            found = None
-            if sent is not None:
-                found = await actions.wait_for(
-                    lambda s, p, after=int(sent): not s.edited
-                    and int(s.message_id) > after
-                    and is_roll_parse_result(p, roll_command=command),
-                    timeout=self._timeout,
-                )
+            found = await self._one_roll(session, command, seen)
             if found is None:
-                silent += 1
-                # The roll may still have been spent: never count it as unused.
-                state.rolls_left = int(state.rolls_left) - 1
-                self._log(f"Alts: {name} — no answer to ${command}")
-                if silent >= MAX_SILENT_ROLLS:
+                if actions.maintenance.pending or not session.connected:
+                    break  # the rolls are untouched: they keep for later
+                # Only Mudae knows whether the lost roll was spent, and whether
+                # it is answering at all.
+                self._log(f"Alts: {name} — no answer to ${command}, asking $tu")
+                missed += 1
+                if not await self._pool.refresh_status(session) or missed >= MAX_MISSED_ROLLS:
+                    break
+                if state.claim_available is not True and not self._claims.own_rt_ready(session):
                     break
                 continue
-            silent = 0
             snapshot, parsed = found
             fields = dict(parsed.fields)
             if parsed.kind == MessageKind.ROLL_LIMIT:

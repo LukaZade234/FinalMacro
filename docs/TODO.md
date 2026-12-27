@@ -162,7 +162,8 @@ Do not change per-server claim / kakera / roll rules until a slice *uses* the pa
   6. **Alts on a par with the main** (noted 2026-12-26, deliberately not fixed yet). The alt code is young; everything the main does to stay correct over a long run should eventually hold for each alt too:
      - **Settings changes:** a preset edit (roll command, delays, own preset) reaches a connected alt at once; today its config is fixed when it connects. Enabling an alt mid-run connects it. (Rule edits on the Alts page already apply at once.)
      - ~~**Reconnects**~~: built 2026-12-27 (`AccountPool._keep`, `ARCHITECTURE.md` › *Staying connected*). A dropped or never-connected alt is retried until it is back, with or without notification mode, and the main doesn't wait. Not seen live yet: the logs hold no alt drop, but until now a drop or a timed-out connect wrote no line either.
-     - **Retries:** lost roll embeds, late replies and Mudae outages handled as the main's engine does (`_ROLL_EMBED_TIMEOUTS_SEC`, `find_recent_roll`, `MaintenanceWatch`).
+     - ~~**Retries**~~: built 2026-12-27 (`AltRolls._one_roll`): a roll with no embed after 5 s is looked up in the channel, then sent again; still nothing after 10 s and one `$tu` decides. A lost `$tu` is sent once more. Maintenance ends the alts' rolls for that batch. Not seen live yet.
+     - **Kakera clicks with no answer** (about 10 of 200): on 2026-12-26 both alts got nothing from the same buttons (Dark Magician Girl, Lain Iwakura), 8 s each. The log doesn't show what their connections saw, so the cause is open.
      - **Rolling:** an alt rolls its own pool even when the main starts the hour with none, and its own rolls get the kakera and sphere rules the main's do.
      - **Never in the main's way:** an alt that keeps failing can hold the main up about 30 s an hour today.
   7. **Extras:**

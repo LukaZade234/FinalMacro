@@ -2754,7 +2754,11 @@ claim. It holds the `$rt` only in the last 2 minutes before its claim reset.
 With Then › give to main the character goes out with the batch-end gives.
 An alt without a claim doesn't roll, and neither does any alt while the
 force-divorce farm runs (the divorced target could come up on its roll). The
-log says why an alt didn't roll. A perk-6 free claim is not taken.
+log says why an alt didn't roll. A roll that shows nothing within 5 s is looked
+up in the channel and otherwise sent again, as for the main (0.2% of the main's
+rolls needed it, and the resend was nearly always answered within a second).
+If that is lost too, `$tu` says how many rolls are left. Under maintenance the
+alts stop and keep their rolls. A perk-6 free claim is not taken.
 
 **Passing kakera and spheres automatically.** At the end of the main's batch,
 after the claimed characters are given, each alt passes kakera and spheres

@@ -7,6 +7,8 @@ import datetime as dt
 from dataclasses import replace
 from types import SimpleNamespace
 
+import pytest
+
 from macro.account_pool import AccountPool, AltSpec
 from macro.actions import DiscordActions
 from macro.alt_claims import AltClaims
@@ -16,6 +18,11 @@ from macro.config import MacroConfig
 from macro.turns import ChannelCoordinator
 from mudae.parsers.pipeline import parse_message
 from mudae.types import MessageKind, MudaeMessageSnapshot, ParseResult
+
+
+@pytest.fixture(autouse=True)
+def _short_tu_waits(monkeypatch):
+    monkeypatch.setattr("macro.account_pool.TU_WAITS_SEC", (0.05, 0.05))
 
 
 async def _nosleep(_s):
@@ -55,6 +62,9 @@ class Channel:
         mid = self.id()
         if item == "limit":
             self.say(_snap(mid), ParseResult(MessageKind.ROLL_LIMIT, "limit", {"rolls_left": 0}))
+            return
+        if item == "maintenance":
+            self.say(_snap(mid), ParseResult(MessageKind.MAINTENANCE, "maintenance", {"maintenance_minutes": 3}))
             return
         name, unclaimed = item
         self.rolled[mid] = name
@@ -120,7 +130,7 @@ async def _setup(script, *, source="both", policy="first", after="give", can_cla
         session.state.rt_available = rt
         session.state.claim_reset_at = claim_reset
     claims = AltClaims(pool, log=log.append, reply_timeout=0.3, rt_settle=0)
-    helper = AltRolls(pool, claims, log=log.append, reply_timeout=0.3, sleep=_nosleep, **kw)
+    helper = AltRolls(pool, claims, log=log.append, reply_waits=(0.1, 0.1), sleep=_nosleep, **kw)
     return SimpleNamespace(channel=channel, pool=pool, claims=claims, helper=helper, log=log)
 
 
@@ -224,7 +234,6 @@ def test_no_rolls_during_the_farm_or_after_a_stop_and_a_preset_policy_says_so():
 def test_rolling_ends_with_the_rolls_the_limit_or_silence():
     assert len(_run([("Owned", False)] * 9, rolls=2).channel.sent) == 4
     assert len(_run(["limit", "limit"]).channel.sent) == 2
-    assert len(_run([]).channel.sent) == 4  # two unanswered rolls each
 
 
 def test_an_unread_status_is_asked_for_first():
@@ -275,3 +284,74 @@ def test_bridge_pushes_rule_edits_to_connected_alts_and_books_no_alt_roll_as_the
     keyed = ParseResult(MessageKind.ROLL, "x", {"character_name": "x", "keys": [1], "bku": 5})
     assert AppBridge._try_record_key_events(stub, _snap(1), keyed) is False
     assert AppBridge._try_record_kakera_earning(stub, _snap(1), keyed) is False
+
+
+# ---- lost rolls and late replies (2026-12-27) ------------------------------
+
+
+def _lossy(script, tu=True, **kw):
+    """``None`` in the script is a command Mudae never answers."""
+
+    async def go():
+        t = await _setup(script, can_claim=(True, False), **kw)
+        t.tu = 0
+
+        async def refresh_status(session):
+            t.tu += 1
+            return tu
+
+        t.pool.refresh_status = refresh_status
+        await t.helper.batch_end()
+        return t
+
+    return asyncio.run(go())
+
+
+def test_a_lost_roll_is_sent_again_and_costs_no_roll():
+    t = _lossy([None, ("Owned", False), ("Reze", True)])
+    assert t.channel.sent == [("alt1", "wa")] * 3
+    assert t.claims.pending == {"alt1": ["Reze"]} and t.tu == 0
+    assert t.pool.sessions["alt1"].state.rolls_left == 3
+
+
+def test_a_roll_the_gateway_missed_is_found_in_the_channel_not_rolled_twice():
+    async def go():
+        t = await _setup([None], can_claim=(True, False), rolls=1)
+
+        async def recent(limit=8):
+            return [replace(_snap(999), embeds=[{"author": "Reze", "description": "Chainsaw Man\n**100**:kakera:",
+                                              "footer": "Belongs to someone"}])]
+
+        t.channel.mons["alt1"].fetch_recent_snapshots = recent
+        await t.helper.batch_end()
+        return t
+
+    t = asyncio.run(go())
+    assert t.channel.sent == [("alt1", "wa")]
+    assert any("already in the channel" in line for line in t.log)
+    assert any("roll 1 · Reze" in line for line in t.log)
+
+
+def test_when_the_resend_is_lost_too_tu_decides():
+    # Mudae answers $tu: one more go. Lost again: enough for this batch.
+    t = _lossy([None, None, None, None, ("Reze", True)])
+    assert len(t.channel.sent) == 4 and t.tu == 2
+    # It answers and the next roll lands.
+    assert _lossy([None, None, ("Reze", True)]).claims.pending == {"alt1": ["Reze"]}
+    # It doesn't answer at all: stop at once.
+    t = _lossy([None, None, ("Reze", True)], tu=False)
+    assert len(t.channel.sent) == 2 and t.tu == 1
+
+
+def test_maintenance_stops_every_alt_at_once_and_keeps_the_rolls():
+    async def go():
+        t = await _setup(["maintenance", ("Reze", True)])
+        await t.helper.batch_end()
+        return t
+
+    t = asyncio.run(go())
+    assert t.channel.sent == [("alt1", "wa")]
+    assert t.pool.sessions["alt1"].state.rolls_left == 5
+    # The next batch starts afresh.
+    asyncio.run(t.helper.batch_end())
+    assert t.channel.sent[1] == ("alt1", "wa")

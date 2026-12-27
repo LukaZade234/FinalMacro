@@ -689,3 +689,23 @@ def test_the_bridge_lets_a_late_alt_catch_up_at_the_batch_end(tmp_path):
             assert engine.alt_fd_settle is None
 
     asyncio.run(go())
+
+
+def test_an_alts_lost_tu_is_sent_once_more(monkeypatch):
+    import macro.account_pool as ap
+
+    monkeypatch.setattr(ap, "TU_WAITS_SEC", (0.05, 0.05))
+    monkeypatch.setattr(ap, "OWN_COMMAND_GAP_SEC", 0)
+
+    async def go(lost):
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        mon = t.mons["a1"]
+        reply = mon.after_send
+        mon.after_send = lambda: reply() if len(mon.sent) > lost else None
+        ok = await t.pool.refresh_status(t.pool.sessions["a1"])
+        await t.pool.stop()
+        return ok, mon.sent
+
+    assert asyncio.run(go(1)) == (True, ["tu", "tu"])
+    assert asyncio.run(go(9)) == (False, ["tu", "tu"])
