@@ -2017,7 +2017,8 @@ while it is on. They stay saved.
 - Without `$bonus` nothing can be valued, so the colour lists are used. Without
   perk 8 or `$shop`, those parts do nothing.
 - What it leaves for power or a perk-8 click goes to the alts. "Never click"
-  colours do not. `$us` keeps its skip and its colour list.
+  colours do not. `$us` keeps its skip and its colour list; only the colours
+  clicked there count in the forecast, and power costs the same there.
 
 **Power /** `$dk` **reserve** (`macro/perk8_power.py`) is optional on the perk-8
 budget panel. Off keeps the old click and `$dk` rules. On keeps enough bar

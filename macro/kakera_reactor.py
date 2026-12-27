@@ -310,7 +310,11 @@ class KakeraReactor:
     def _smart_decision(
         self, fields: dict[str, Any], rules: KakeraReactionRules, message_id: int
     ) -> ReactionDecision:
-        verdicts = self.smart.judge(fields, self.state, rules) if self.smart else None
+        verdicts = (
+            self.smart.judge(fields, self.state, rules, base=self.config.kakera_reaction)
+            if self.smart
+            else None
+        )
         if not verdicts:
             return ReactionDecision(reason="no kakera buttons")
         # Colours never to click are not left for power, so alts don't get them.

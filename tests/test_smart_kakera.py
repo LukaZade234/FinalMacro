@@ -265,6 +265,33 @@ def test_us_rolls_keep_their_own_colour_list_and_skip():
     assert not config.kakera_rules_for_roll(us_roll=True).enabled
 
 
+def test_us_rolls_only_count_the_colours_clicked_there():
+    config = MacroConfig.from_dict({"us_roll_kakera": {"override": True, "types_allowed": ["kakeraW"]}})
+    s, st = smart(), state(pool=100)
+    s.record(roll("kakeraW", "kakeraY", perk8=True), st, colours=config.us_kakera_colours())
+    window = s.history.window("a:1", NOON, days=4)
+    assert [k.colour for k in window.buttons] == ["kakeraW"]
+    assert (window.rolls, window.perk8_rolls) == (1, 1)
+    config.us_roll_kakera.skip_kakera = True
+    assert config.us_kakera_colours() == set()
+    assert MacroConfig().us_kakera_colours() is None
+
+
+def test_us_rolls_price_power_like_every_other_roll():
+    config = MacroConfig.from_dict({
+        "kakera_reaction": {"enabled": True, "smart": True},
+        "us_roll_kakera": {"override": True, "types_allowed": ["kakeraW"]},
+    })
+    s, st = smart(), state()
+    play_days(s, st, roll("kakera"), roll("kakeraY"), roll("kakeraR"))
+    base = config.kakera_reaction
+    us = config.kakera_rules_for_roll(us_roll=True)
+    normal = s.judge(roll("kakeraW"), st, base)[0].need
+    assert normal > 0
+    assert s.judge(roll("kakeraW"), st, us, base=base)[0].need == normal
+    assert not s.judge(roll("kakeraR"), st, us, base=base)[0].take
+
+
 def test_every_kakera_rule_has_a_control():
     from dataclasses import fields
     from pathlib import Path

@@ -475,6 +475,15 @@ class MacroConfig:
     def us_roll_timeout_retry_delay(self) -> float:
         return max(2.0, float(self.us_roll_timeout_retry_sec))
 
+    def us_kakera_colours(self) -> set[str] | None:
+        """Colours that may be clicked on ``$us`` rolls; ``None`` for no limit."""
+        policy = self.us_roll_kakera
+        if not policy.override:
+            return None
+        if policy.skip_kakera:
+            return set()
+        return {*policy.types_allowed, "kakeraP"} if policy.types_allowed else None
+
     def kakera_rules_for_roll(self, *, us_roll: bool) -> KakeraReactionRules:
         """Effective kakera rules for a roll (normal hourly vs ``$us``-added)."""
         base = self.kakera_reaction

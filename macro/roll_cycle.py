@@ -2234,7 +2234,9 @@ class RollCycleEngine:
         )
         session_records.append(record)
         if self.smart_kakera is not None:
-            self.smart_kakera.record(fields, self._state)
+            self.smart_kakera.record(
+                fields, self._state, colours=self._config.us_kakera_colours() if us_roll else None
+            )
 
         if fields.get("keys") or fields.get("omega_keys"):
             from mudae.key_log import record_roll_key_events

@@ -10,7 +10,7 @@ Follow **Unlock path** unless you specifically want a quick win or a single high
 
 The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$wl` are fetched, saved as presets, edited, copied as commands and sent back from **Advisor › Lists** — see the section of that name below, and only first-live-send checks remain.
 
-**Settings preflight check: built 2026-12-26** ([`PARSED_FIELDS.md`](PARSED_FIELDS.md) §A, `macro/preflight.py`). Mudae › checks, a warning box on Run, and a feed line at connect. Not checked yet: `displaykeys`, `perstogglebutton`, the snipe delays and `hideinfodisable`. **Recommended next: the kakera value model** (§B), the next behavioural use of `$bonus`.
+**Settings preflight check: built 2026-12-26** ([`PARSED_FIELDS.md`](PARSED_FIELDS.md) §A, `macro/preflight.py`). Mudae › checks, a warning box on Run, and a feed line at connect. Not checked yet: `displaykeys`, `perstogglebutton`, the snipe delays and `hideinfodisable`.
 
 **Mudae updates of December 2026** — done 2026-12-26: minigames take up to 25 tries at once, `$us` up to 100 (`us_request_cap`), `$shop` perk 8's starwish share, the `:wlslot:` / 🌠 roll marker, and a preflight check for `$spheredm`. A 25-try minigame and a `$us` above 20 have not been seen live yet. Still open:
 
@@ -18,9 +18,10 @@ The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$w
 
 **Kakera value model** — formula found and checked 2026-12-26 (`MUDAE_LOGIC.md` › *What a kakera button pays*). `macro/kakera_value.py` computes it (2,097 of 2,104 logged payouts fit). Advisor › Kakera shows it (built 2026-12-26), and each main click now logs its keys, starwish and perk 8 (`situation`). Still to do: count kakera from `$kl` and chaos kakeraloots in Statistics.
 
-**Smart kakera claimer** — built 2026-12-27, off by default (Presets › Kakera › Smart kakera). `macro/smart_kakera.py` decides, `macro/kakera_history.py` counts what the rolls show; how it works is in `MUDAE_LOGIC.md` › *Smart kakera*. Still open:
+**Smart kakera claimer** — built 2026-12-27, off by default (Presets › Kakera › Smart). `macro/smart_kakera.py` decides, `macro/kakera_history.py` counts what the rolls show; how it works is in `MUDAE_LOGIC.md` › *Smart kakera*. Still open:
 
-- **Not seen live yet**: that a doubled chaos really is style `primary` (blue), and a day of real decisions. Compare a few days of logs before calling it better.
+- **First live session** (2026-12-27, 11:14): doubled chaos is blue (3 of 3), and paid clicks earned 3.45M against 3.77M predicted (25 clicks; one dark turned teal explains most of the gap). Compare a few days of logs before calling it better.
+- **Dark's consolation discount** (5-20% off that click, 12 logged in November-December) is not credited to the tracked power. About 2% power each time, and `$tu` corrects it.
 - **On heavy days it only ties** the best fixed list (red + rainbow, plus light, chaos and dark on perk 8): 27.1M against 27.2M a day on 2-12 November. Its lead comes from quieter days, where that list earns 35-40% less.
 - **Chaos's extras** are only partly counted: the free kakera it goes on to give (8% of its payout, 1,854 logged), not the rolls, spheres and power discounts.
 - Alts keep their colour lists for their own rolls.
@@ -226,9 +227,9 @@ live run.
 
 ---
 
-## Kakera decisions (planned 2026-12-26, postponed)
+## Kakera decisions
 
-- **Learned kakera cutoff.** Decide paid kakera clicks the way perk 9 decides spheres: each colour's average payout, learned from this account's own log, against what the power is worth to the colours still to come today. Today every allowed colour is clicked as it appears, so light and chaos drain the bar before red and rainbow show up. October and November 2026, main account: rainbow paid 262k on average (26 clicked, 166 skipped for power), red 143k (164 / 929), chaos 62k (914 / 6,132), light 57k (1,191 / 8,645; light's figure is the total after it breaks down). Replaying those sessions with paid clicks on red and rainbow only gave roughly 85-95% more kakera from those four colours, at a flat 15% a click and without the perk-8 discount or budget. The real version has to count both, and chaos's extras (rolls, spheres, power discounts), which these averages leave out. Fitted values must come from the log and keep updating. Postponed: complex, and the force-divorce farm earns far more.
+- ~~**Learned kakera cutoff**~~ — built 2026-12-27 as the smart kakera claimer (see **Next up**).
 - **Power reserve assumes a chaos key.** `_filter_perk8_power_reserve` (`macro/rule_eval.py`) prices every click as if the character had one, so a roll without a key looks half as expensive as it is. It rarely matters on an account whose characters nearly all have chaos keys; it does for smaller setups. Use the roll's own `_has_chaos_key(fields)`.
 
 ## Later (not blocking)

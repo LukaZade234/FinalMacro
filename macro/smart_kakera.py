@@ -29,6 +29,7 @@ from macro.kakera_history import (
     ButtonKind,
     KakeraHistory,
     Window,
+    button_emoji,
     iter_hours_left,
     kakera_buttons,
     kind_of,
@@ -211,7 +212,11 @@ class SmartKakera:
 
     # --- learning --------------------------------------------------------------
 
-    def record(self, fields: dict[str, Any], state: Any) -> None:
+    def record(self, fields: dict[str, Any], state: Any, *, colours: set[str] | None = None) -> None:
+        """Count a roll. ``colours`` limits it to the buttons that may be clicked
+        there ($us rolls): the others never ask for power."""
+        if colours is not None:
+            fields = {**fields, "buttons": [b for b in kakera_buttons(fields) if button_emoji(b) in colours]}
         now = self.clock()
         clicks = self._clicks_left(state)
         pool = getattr(state, "perk8_roll_pool", None)
@@ -360,9 +365,15 @@ class SmartKakera:
 
     # --- deciding ----------------------------------------------------------------
 
-    def judge(self, fields: dict[str, Any], state: Any, rules: Any) -> list[Verdict] | None:
-        """Every kakera button of a roll, best first; ``None`` if not ready."""
-        plan, bonuses = self.plan(state, rules), self._bonuses()
+    def judge(
+        self, fields: dict[str, Any], state: Any, rules: Any, *, base: Any = None
+    ) -> list[Verdict] | None:
+        """Every kakera button of a roll, best first; ``None`` if not ready.
+
+        ``base`` is the preset's own rules when ``rules`` are narrower ($us):
+        power is worth the same on every roll, so it is priced from those.
+        """
+        plan, bonuses = self.plan(state, base or rules), self._bonuses()
         if plan is None or bonuses is None:
             return None
         now = self.clock()
