@@ -1505,6 +1505,7 @@ class AppBridge(QObject):
         # Adding, removing or re-activating an account can change which one a
         # pre-split sheet is credited to, so keep the profile store in step.
         self._sync_sheet_main_account()
+        self._sync_alts()
         self.configChanged.emit()
         self.serversChanged.emit()
         self.usModeOptionsChanged.emit()
@@ -1524,6 +1525,7 @@ class AppBridge(QObject):
             self._macro_config = self._presets.active_preset()
         if self._engine:
             self._engine.update_config(self._macro_config)
+        self._sync_alts()
 
     def _apply_active_preset_to_engine(self) -> None:
         self._sync_engine_config()
@@ -3586,6 +3588,13 @@ class AppBridge(QObject):
             if self._alt_pool is not None:
                 # Returns at once: the main never waits for an alt to connect.
                 self._alt_pool.restore_for_notifications()
+            elif self._alts_on and self._alt_specs(self._alt_main_id()):
+                # The first alt was switched on while the main was away.
+                channel = self._home_discord_channel_id()
+                if channel is not None:
+                    asyncio.run_coroutine_threadsafe(
+                        self._start_alts(self._alt_main_id(), channel), asyncio.get_running_loop()
+                    )
         else:
             self._on_status("Reconnect timed out (notification mode)")
             self._on_connected(False)
@@ -3940,19 +3949,15 @@ class AppBridge(QObject):
     def _alt_main_id(self) -> str:
         return self._run_account_id or self._accounts.active_account_id
 
-    async def _start_alts(self, main_id: str, channel_id: int) -> None:
-        from macro.account_pool import FARM_WAIT_SEC, AccountPool, AltSpec
+    def _alt_specs(self, main_id: str) -> list[Any]:
+        """What each enabled alt runs with right now, in turn order."""
+        from macro.account_pool import AltSpec
         from macro.preset_scope import alt_config
-        from macro.turns import ChannelCoordinator
 
-        if self._alt_pool is not None:
-            return
         self._alts.sync(self._accounts.accounts)
-        specs: list[AltSpec] = []
+        specs: list[Any] = []
         for acc_id in self._alts.enabled_alt_ids(self._accounts.accounts):
-            if acc_id == main_id:
-                continue
-            account = self._accounts.find_account(acc_id)
+            account = None if acc_id == main_id else self._accounts.find_account(acc_id)
             if account is None:
                 continue
             rules = self._alts.get(acc_id)
@@ -3967,6 +3972,57 @@ class AppBridge(QObject):
                     config=alt_config(self._macro_config, own),
                 )
             )
+        return specs
+
+    def _sync_alts(self) -> None:
+        """Bring running alts in line with the settings, at once.
+
+        Rules and preset edits land in the connected alts here. An alt added,
+        switched on or off, moved or given a new token goes through the pool in
+        the background (``AccountPool.sync``).
+        """
+        loop, pool = self._loop, self._alt_pool
+        if not self._alts_on or loop is None:
+            return
+        if pool is None:
+            # None was enabled when the run connected.
+            channel = self._home_discord_channel_id() if self._connected else None
+            if channel is not None and self._alt_specs(self._alt_main_id()):
+                asyncio.run_coroutine_threadsafe(
+                    self._start_alts(self._alt_main_id(), channel), loop
+                )
+            return
+        specs = self._alt_specs(self._alt_main_id())
+        for spec in specs:
+            session = pool.sessions.get(spec.account_id)
+            if session is not None:
+                session.spec.rules, session.spec.config = spec.rules, spec.config
+        running = [(acc, s.spec.token) for acc, s in list(pool.sessions.items())]
+        if running != [(spec.account_id, spec.token) for spec in specs]:
+            asyncio.run_coroutine_threadsafe(self._sync_alt_pool(pool), loop)
+
+    async def _sync_alt_pool(self, pool: Any) -> None:
+        channel = self._home_discord_channel_id()
+        if channel is None or self._alt_pool is not pool:
+            return
+        specs = self._alt_specs(self._alt_main_id())
+        added = await pool.sync(specs, channel)
+        if self._alt_pool is not pool:
+            return
+        for acc in added:
+            self._refresh_alt_sheets(acc)
+            if self._alt_claims is not None and acc in pool.sessions:
+                pool.sessions[acc].claimed_for_main = list(self._alt_claims.pending.get(acc, []))
+        if not pool.sessions:
+            await self._stop_alts()
+
+    async def _start_alts(self, main_id: str, channel_id: int) -> None:
+        from macro.account_pool import FARM_WAIT_SEC, AccountPool
+        from macro.turns import ChannelCoordinator
+
+        if self._alt_pool is not None:
+            return
+        specs = self._alt_specs(main_id)
         if not specs:
             self._append_activity_log("Alts: none enabled — the main runs alone")
             return
@@ -4026,7 +4082,9 @@ class AppBridge(QObject):
                 alt_claims,
                 log=self._append_activity_log,
                 farm_active=lambda: self._engine is not None and self._engine.force_divorce_active,
-                should_stop=lambda: self._engine is None or self._engine.stop_requested,
+                should_stop=lambda: self._engine is None
+                or self._engine.stop_requested
+                or getattr(self._engine, "alts_out_of_time", False),
             )
             self._alt_rolls = alt_rolls
             alt_passing = AltPassing(pool, log=self._append_activity_log)
@@ -4498,11 +4556,7 @@ class AppBridge(QObject):
         )
 
     def _alts_edited(self) -> None:
-        # Connected alts follow an edit at once, not after a reconnect.
-        pool = self._alt_pool
-        if pool is not None:
-            for acc, session in list(pool.sessions.items()):
-                session.spec.rules = self._alts.get(acc)
+        self._sync_alts()
         self._persist()
         self.altsChanged.emit()
 

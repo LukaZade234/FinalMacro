@@ -777,3 +777,58 @@ def test_minigames_auto_play_retries_when_no_decision_was_reached():
 
     asyncio.run(run())
     assert plays == ["play-all", "play-all"]
+
+
+# ---- the alts' turn in an hour the main has no rolls for (2026-12-27) ------
+
+
+def _with_alts(tu_script, roll_script=()):
+    engine, state = _make_engine(_FakeActions(tu_script=tu_script, roll_script=list(roll_script)))
+    events: list = []
+
+    async def start() -> None:
+        events.append("start")
+
+    async def end(ranked) -> None:
+        events.append(("end", list(ranked), engine._alts_only_hour, engine.alts_out_of_time))
+
+    engine.before_roll_batch, engine.alt_batch_end = start, end
+    return engine, state, events
+
+
+def test_alts_get_their_session_when_the_main_starts_with_no_rolls():
+    engine, state, events = _with_alts([_tu(0, 30)])
+    _run_normal(engine)
+    assert events == ["start", ("end", [], True, False)]
+    assert engine._alts_only_hour is False
+    # Later the same hour (stop and start again): not a second time.
+    engine._stop.clear()
+    asyncio.run(engine._alts_only_session())
+    assert len(events) == 2
+    engine._alts_served_until = 0.0  # another hour
+    state.set_rolls_reset(30)
+    asyncio.run(engine._alts_only_session())
+    assert len(events) == 4
+
+
+def test_alts_do_not_start_right_before_the_refill_or_after_their_batch_end():
+    engine, state, events = _with_alts([])
+    state.rolls_left = 0
+    state.set_rolls_reset(30)
+    with patch.object(engine, "_seconds_until_rolls_reset", lambda: 30.0):
+        asyncio.run(engine._alts_only_session())
+    assert events == []
+    asyncio.run(engine._alts_at_batch_end([]))
+    asyncio.run(engine._alts_only_session())
+    assert [e[0] for e in events] == ["end"]
+
+
+def test_alts_stop_rolling_when_the_mains_refill_arrives():
+    engine, state, _events = _with_alts([])
+    state.set_rolls_reset(30)
+    engine._alts_only_hour = True
+    assert engine.alts_out_of_time is False
+    with patch.object(engine, "_seconds_until_rolls_reset", lambda: 0.0):
+        assert engine.alts_out_of_time is True
+        engine._alts_only_hour = False  # a normal batch end isn't cut short
+        assert engine.alts_out_of_time is False

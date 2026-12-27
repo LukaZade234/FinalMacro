@@ -228,6 +228,12 @@ class RollCycleEngine:
         # A short wait for alts still coming up with the main, before the farm
         # asks what they can do.
         self.alt_fd_settle: Callable[[], Awaitable[None]] | None = None
+        # The alts have had their session (own rolls and gives) for the hour
+        # that ends then (epoch), so an hour that ends on a claim doesn't give
+        # them a second one.
+        self._alts_served_until = 0.0
+        # They are rolling in an hour the main has no rolls for.
+        self._alts_only_hour = False
         self.alt_fd_claim: Callable[[RollRecord], Awaitable[dict[str, Any] | None]] | None = None
         self.alt_fd_return: Callable[[str, str], Awaitable[bool]] | None = None
         # Which alt account a Discord username is (None: not ours), and which
@@ -1945,6 +1951,9 @@ class RollCycleEngine:
                         if await self._force_divorce_us_hunt([], roll_index):
                             tu_fresh = False
                             continue
+                        await self._alts_only_session()
+                        if self._stop.is_set():
+                            break
                         await self._maybe_auto_kakera_loot(at="hour_end")
                         if not await self._wait_for_hourly_refill():
                             break
@@ -2547,6 +2556,43 @@ class RollCycleEngine:
                 )
         await self._alts_at_batch_end(session_records)
 
+    # Too little of the hour left for the alts to start rolling in.
+    _ALTS_ONLY_MIN_SEC = 60.0
+
+    async def _alts_only_session(self) -> None:
+        """The main has no rolls this hour: the alts still use theirs.
+
+        Their usual session, start and end, with nothing of the main's between.
+        Once an hour, and never past the refill the main is about to wait for.
+        """
+        if self.before_roll_batch is None or self.alt_batch_end is None:
+            return
+        if time.time() < self._alts_served_until:
+            return
+        if (
+            self._state.rolls_reset_minutes is None
+            or self._seconds_until_rolls_reset() < self._ALTS_ONLY_MIN_SEC
+        ):
+            return
+        self._log("No rolls for the main this hour — the alts take their turn")
+        self._alts_only_hour = True
+        try:
+            await self.before_roll_batch()
+            await self._alts_at_batch_end([])
+        except Exception as exc:  # noqa: BLE001 - alts must not stop the main
+            self._log(f"Alts: their session failed ({exc})")
+        finally:
+            self._alts_only_hour = False
+            self._mark_alts_served()
+
+    def _mark_alts_served(self) -> None:
+        self._alts_served_until = time.time() + max(0.0, self._seconds_until_rolls_reset())
+
+    @property
+    def alts_out_of_time(self) -> bool:
+        """The refill the main waits for is here: the alts stop rolling."""
+        return self._alts_only_hour and self._seconds_until_rolls_reset() <= 0
+
     async def _alts_at_batch_end(self, session_records: list[RollRecord]) -> None:
         """After the main's own claim: alts take the best rolls left (2nd,
         3rd … in turn order), then give what they claimed to the main.
@@ -2571,6 +2617,8 @@ class RollCycleEngine:
             )
         try:
             await self.alt_batch_end(ranked)
+            if int(self._state.rolls_left or 0) <= 0:
+                self._mark_alts_served()
         except Exception as exc:  # noqa: BLE001 - alts must not stop the main
             self._log(f"Alts: batch end failed ({exc})")
 

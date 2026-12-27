@@ -271,16 +271,20 @@ def test_bridge_pushes_rule_edits_to_connected_alts_and_books_no_alt_roll_as_the
     from gui.bridge import AppBridge
 
     old, new = AltRules(), AltRules.from_dict({"claims": {"source": "both"}})
-    session = SimpleNamespace(spec=SimpleNamespace(rules=old))
+    config = MacroConfig(roll_delay_sec=3)
+    session = SimpleNamespace(spec=SimpleNamespace(rules=old, config=MacroConfig(), token="t"))
+    spec = SimpleNamespace(account_id="a", rules=new, config=config, token="t")
     stub = SimpleNamespace(
         _alt_pool=SimpleNamespace(sessions={"a": session}),
-        _alts=SimpleNamespace(get=lambda _acc: new),
+        _alts_on=True, _loop=object(), _alt_main_id=lambda: "main", _alt_specs=lambda _main: [spec],
         _persist=lambda: None,
         altsChanged=SimpleNamespace(emit=lambda: None),
         _alt_is_rolling=lambda: True,
     )
+    stub._sync_alts = lambda: AppBridge._sync_alts(stub)
     AppBridge._alts_edited(stub)
-    assert session.spec.rules is new
+    # The same path carries a preset edit; nothing to connect, so no loop work.
+    assert session.spec.rules is new and session.spec.config is config
     keyed = ParseResult(MessageKind.ROLL, "x", {"character_name": "x", "keys": [1], "bku": 5})
     assert AppBridge._try_record_key_events(stub, _snap(1), keyed) is False
     assert AppBridge._try_record_kakera_earning(stub, _snap(1), keyed) is False

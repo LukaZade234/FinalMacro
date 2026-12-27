@@ -91,6 +91,9 @@ HAREM_SILENCE_SEC = 5.0
 # The channel lane already spaces different accounts.
 OWN_COMMAND_GAP_SEC = 1.5
 
+# An alt switched off mid-run gets this long to finish what it is doing.
+LEAVE_WAIT_SEC = 60.0
+
 # Called as make_monitor(token, channel_id, on_parsed) → a ChannelMonitor-like
 # object with start_background / stop_background / get_own_user_id /
 # get_own_usernames / is_connected.
@@ -119,6 +122,8 @@ class AltSession:
     # to be offered (``AccountPool.take_late``).
     late: bool = False
     keeper: asyncio.Task[None] | None = None
+    # Switched off mid-run: takes nothing new, finishes what it is doing.
+    leaving: bool = False
     # Set once the first connection attempt has ended, either way.
     first_try: asyncio.Event = field(default_factory=asyncio.Event)
     # Connected, but Mudae doesn't answer it: local "HH:MM" it started, the
@@ -180,7 +185,7 @@ class AltSession:
             return {
                 "tone": "bad",
                 "title": "Discord refused its token",
-                "detail": "Paste a new one on Accounts, then turn Alts off and on.",
+                "detail": "Paste a new one on Accounts.",
                 "action": "accounts",
             }
         if self.link == LINK_SILENT and self.alive:
@@ -259,6 +264,10 @@ class AccountPool:
         # The main's session has had its $tu round (``refresh_all``) and its
         # batch isn't over: an alt coming up now reads its own $tu.
         self._session_open = False
+        # The main is disconnected between sessions (notification mode).
+        self._standby = False
+        self._stopped = False
+        self._syncing = asyncio.Lock()
         self.coordinator = coordinator
         self._make_monitor = make_monitor
         self._make_actions = make_actions
@@ -282,6 +291,7 @@ class AccountPool:
         left out of the order, so a trigger is never handed to an account that
         cannot act on it; its keeper goes on trying.
         """
+        self._stopped = False
         for spec in specs:
             self.sessions[spec.account_id] = self._build(spec, channel_id)
         sessions = list(self.sessions.values())
@@ -292,6 +302,57 @@ class AccountPool:
         self._log(f"Alts: {up}/{len(specs)} connected")
         self._on_change()
         return up
+
+    async def sync(self, specs: list[AltSpec], channel_id: int) -> list[str]:
+        """Match a running pool to ``specs``; returns the accounts it added.
+
+        New alts connect in the background, alts no longer listed finish what
+        they are doing and disconnect, one with a new token connects again with
+        it, and the turn order follows ``specs``. The main waits for none of it.
+        """
+        async with self._syncing:
+            if self._stopped:
+                return []
+            wanted = {spec.account_id: spec for spec in specs}
+            pending: dict[str, list[str]] = {}
+            for acc, session in list(self.sessions.items()):
+                spec = wanted.get(acc)
+                if spec is not None and spec.token == session.spec.token:
+                    session.spec = spec
+                    continue
+                self._log(
+                    f"Alts: {session.spec.name} "
+                    + ("switched off — disconnecting" if spec is None else "has a new token — connecting again")
+                )
+                session.leaving = True
+                self._sync_order()
+                end = time.monotonic() + LEAVE_WAIT_SEC
+                while session.connected and session.status != "watching" and time.monotonic() < end:
+                    await self._keeper_sleep(LINK_POLL_SEC)
+                pending[acc] = session.claimed_for_main
+                await self._shut(session, LINK_OFF)
+                if self._stopped:
+                    return []
+                self.sessions.pop(acc, None)
+            added: list[AltSession] = []
+            for spec in specs:
+                if spec.account_id not in self.sessions:
+                    session = self._build(spec, channel_id)
+                    session.claimed_for_main = pending.get(spec.account_id, [])
+                    self.sessions[spec.account_id] = session
+                    added.append(session)
+            ordered = {acc: self.sessions[acc] for acc in wanted}
+            self.sessions.clear()
+            self.sessions.update(ordered)
+            self._sync_order()
+            for session in added:
+                if self._standby and session.spec.token.strip():
+                    session.link = LINK_STANDBY  # comes up with the main
+                    continue
+                self._log(f"Alts: {session.spec.name} connecting…")
+                self._start_keeper(session)
+            self._on_change()
+            return [s.account_id for s in added]
 
     def _build(self, spec: AltSpec, channel_id: int) -> AltSession:
         session = AltSession(spec=spec)
@@ -362,8 +423,7 @@ class AccountPool:
             elif getattr(session.monitor, "login_refused", False):
                 self._set_link(session, LINK_REFUSED)
                 self._log(
-                    f"Alts: {name} — Discord refused its token. Paste a new one on Accounts, "
-                    "then turn Alts off and on"
+                    f"Alts: {name} — Discord refused its token. Paste a new one on Accounts"
                 )
                 return
             else:
@@ -517,10 +577,11 @@ class AccountPool:
 
     def _sync_order(self) -> None:
         self.coordinator.set_alt_order(
-            acc for acc, s in self.sessions.items() if s.link == LINK_UP
+            acc for acc, s in self.sessions.items() if s.link == LINK_UP and not s.leaving
         )
 
     async def stop(self) -> None:
+        self._stopped = True
         self._session_open = False
         await asyncio.gather(*(self._shut(s, LINK_OFF) for s in self.sessions.values()))
         self.coordinator.set_alt_order([])
@@ -531,6 +592,7 @@ class AccountPool:
 
     async def release_for_notifications(self) -> None:
         """The main disconnected between sessions: the alts do too."""
+        self._standby = True
         self._session_open = False
         await asyncio.gather(*(self._shut(s, LINK_STANDBY) for s in self.sessions.values()))
         self._sync_order()
@@ -542,6 +604,7 @@ class AccountPool:
         Returns at once. The main starts its session whether or not they are
         up; each joins in when its own connection is ready.
         """
+        self._standby = False
         for session in self.sessions.values():
             if session.link == LINK_STANDBY:
                 session.first_try.clear()

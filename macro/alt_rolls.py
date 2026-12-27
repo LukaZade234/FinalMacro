@@ -165,8 +165,9 @@ class AltRolls:
 
     async def _roll(self, session: Any) -> int:
         """Roll until nothing is left to claim with; how many were claimed."""
-        name, state, config = session.spec.name, session.state, session.spec.config
-        actions, command = session.actions, config.roll_command
+        name, state = session.spec.name, session.state
+        # The command stays for the batch; the pace follows a preset edit at once.
+        actions, command = session.actions, session.spec.config.roll_command
         self._log(f"Alts: {name} rolling its own ${command} (up to {state.rolls_left}) — first unclaimed")
         # The alt also saw the main's whole batch; none of it is an answer.
         actions.drain_queue()
@@ -214,6 +215,8 @@ class AltRolls:
                 if state.claim_available is not True and not self._claims.own_rt_ready(session):
                     self._log(f"Alts: {name} stops rolling — its claim is gone")
                     return claimed
-            await self._sleep(config.roll_delay())
+            await self._sleep(session.spec.config.roll_delay())
+            if not session.spec.rules.enabled:
+                break  # switched off meanwhile
         self._log(f"Alts: {name} rolled {rolled}, " + (f"claimed {claimed}" if claimed else "nothing claimed"))
         return claimed

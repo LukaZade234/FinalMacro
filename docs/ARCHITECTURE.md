@@ -402,6 +402,14 @@ account's own `$tu`, using the `tu_user` field (`**name**, you can claim…`).
   Three silent tries take the alt out of the turn order; one more try runs 1, 3
   and 5 minutes in, then it sits out until the next rolls refresh, which starts
   with one try. The first answer puts it back. Maintenance never counts.
+- **Changes mid-run:** `AppBridge._sync_alts` runs on every settings change. Rules
+  and presets land in connected alts at once (the roll command from the next
+  batch). An alt added, switched on or off, moved or given a new token goes
+  through `AccountPool.sync` in the background: one switched off takes nothing
+  new and finishes what it is doing (at most 60 s) before it disconnects.
+- **An hour the main has no rolls for** (`RollCycleEngine._alts_only_session`):
+  the alts get their usual session once, unless under a minute is left, and
+  stop rolling when the main's refill arrives.
 - `AltSession.notice()` is the Run page's box for an alt that can't help now.
 
 **Refused tokens** (login 401, or gateway close 4004 when a token is reset

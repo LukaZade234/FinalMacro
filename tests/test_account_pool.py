@@ -782,3 +782,112 @@ def test_a_silent_alt_that_drops_or_is_released_stops_asking(monkeypatch):
         await t.pool.stop()
 
     asyncio.run(go())
+
+
+# ---- changes while the pool runs (2026-12-27) ------------------------------
+
+
+def test_an_alt_switched_on_mid_run_joins_and_one_switched_off_leaves():
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        await t.pool.refresh_all()
+        assert await t.pool.sync([_spec("a2"), _spec("a1")], 1) == ["a2"]
+        await _until(lambda: "a2" in t.coord.alts)
+        assert t.coord.alts == ["a2", "a1"]  # the order given, not of joining
+        assert t.mons["a2"].sent == ["tu"]  # the session's $tu round had passed
+        kept = t.mons["a2"]
+        assert await t.pool.sync([_spec("a2")], 1) == []
+        assert t.coord.alts == ["a2"] and list(t.pool.sessions) == ["a2"]
+        assert not t.mons["a1"].is_connected and t.mons["a2"] is kept
+        await t.pool.stop()
+
+    asyncio.run(go())
+
+
+def test_an_alt_switched_off_finishes_what_it_is_doing_first():
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        t.pool.sessions["a1"].status = "giving to main"
+        task = asyncio.create_task(t.pool.sync([], 1))
+        await _until(lambda: t.coord.alts == [])  # nothing new goes to it
+        await _real_sleep(0.02)
+        assert t.mons["a1"].is_connected and not task.done()
+        t.pool.sessions["a1"].status = "watching"
+        await task
+        assert not t.mons["a1"].is_connected and t.pool.sessions == {}
+
+    asyncio.run(go())
+
+
+def test_a_new_token_replaces_a_refused_alt_and_keeps_what_it_owes():
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        old = t.pool.sessions["a1"]
+        old.link, old.claimed_for_main = "token refused", ["Flareon"]
+        await t.pool.sync([_spec("a1", token="fresh")], 1)
+        await _until(lambda: t.coord.alts == ["a1"])
+        new = t.pool.sessions["a1"]
+        assert new is not old and new.spec.token == "fresh"
+        assert new.claimed_for_main == ["Flareon"]
+        await t.pool.stop()
+
+    asyncio.run(go())
+
+
+def test_an_alt_added_between_sessions_waits_for_the_main():
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        await t.pool.release_for_notifications()
+        await t.pool.sync([_spec("a1"), _spec("a2")], 1)
+        await _real_sleep(0.01)
+        assert not t.mons["a2"].is_connected and t.coord.alts == []
+        t.pool.restore_for_notifications()
+        await _until(lambda: t.coord.alts == ["a1", "a2"])
+        await t.pool.stop()
+        assert await t.pool.sync([_spec("a1")], 1) == [] and t.pool.sessions == {}
+
+    asyncio.run(go())
+
+
+def test_the_bridge_connects_an_alt_enabled_mid_run(tmp_path):
+    from unittest.mock import patch
+
+    import gui.bridge as gb
+    import macro.account_pool as ap
+    from macro.alt_ledger import AltLedger
+
+    t = _kept_pool()
+    bridge = gb.AppBridge()
+    bridge._alt_ledger = AltLedger(tmp_path / "ledger.json")
+    accounts = {a: SimpleNamespace(id=a, name=a, token=a) for a in ("a1", "a2")}
+    on = ["a1"]
+    bridge._accounts = SimpleNamespace(accounts=[], active_account_id="main", find_account=accounts.get)
+    bridge._alts = SimpleNamespace(
+        sync=lambda _a: False, enabled_alt_ids=lambda _a: list(on),
+        get=lambda _acc: rules_for_tier("support"),
+    )
+    bridge._engine = SimpleNamespace(write_activity=lambda *_a, **_k: None, force_divorce_active=False, stop_requested=False)
+
+    async def go():
+        with (
+            patch.object(ap, "AccountPool", lambda *_a, **_k: t.pool),
+            patch.object(bridge, "_refresh_alt_sheets") as sheets,
+            patch.object(bridge, "_home_discord_channel_id", lambda: 1),
+        ):
+            bridge._alts_on, bridge._loop = True, asyncio.get_running_loop()
+            await bridge._start_alts("main", 1)
+            on.append("a2")
+            bridge._sync_alts()
+            await _until(lambda: t.coord.alts == ["a1", "a2"])
+            sheets.assert_called_with("a2")
+            on.clear()
+            bridge._sync_alts()
+            await _until(lambda: bridge._alt_pool is None)
+            assert bridge._engine.before_roll_batch is None
+            bridge._loop = None
+
+    asyncio.run(go())

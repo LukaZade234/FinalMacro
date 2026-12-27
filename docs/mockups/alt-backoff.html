@@ -81,8 +81,8 @@ const S={
  "Back again":{alts:[LUKI,KLEIN],feed:[["12:01:22","Roll 34: $wa"],["12:01:24","Alts: kleinam0n answers again — back in turn 2","good"],["12:01:25","Roll 35: $wa"]]},
  "Connection lost":{alts:[LUKI,off({c:"--mute",note:["offline · reconnecting","Since 12:04. The main carries on."]})],
   feed:[["12:04:31","Alts: kleinam0n lost its connection — reconnecting","warn"],["12:04:32","Roll 74: $wa"]]},
- "Token refused":{alts:[LUKI,off({c:"--bad",note:["Discord refused its token","Paste a new one on Accounts, then turn Alts off and on."],btn:"Open Accounts"})],
-  feed:[["12:00:01","Alts: kleinam0n — Discord refused its token. Paste a new one on Accounts, then turn Alts off and on","bad"],...BASE,...ROLLS]}};
+ "Token refused":{alts:[LUKI,off({c:"--bad",note:["Discord refused its token","Paste a new one on Accounts."],btn:"Open Accounts"})],
+  feed:[["12:00:01","Alts: kleinam0n — Discord refused its token. Paste a new one on Accounts","bad"],...BASE,...ROLLS]}};
 let state="No answer yet",pal="bone";
 const K=["claim","power","dk","rt","ka","sp"],esc=t=>t.replace(/</g,"&lt;");
 function alt(a){return `<div class="alt" style="--c:var(${a.c})"><div class="head"><span class="turn">${a.turn}</span><span class="dot"></span><b>${a.n}</b><i>custom</i></div>
