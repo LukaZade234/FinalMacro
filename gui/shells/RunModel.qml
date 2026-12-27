@@ -193,27 +193,47 @@ Item {
     readonly property var smartKakera: summary.smart_kakera || null
     readonly property bool smartKakeraOn: !!(smartKakera && smartKakera.enabled)
     readonly property string saverTitle: smartKakeraOn ? "Smart kakera" : "Smart saver"
-    function smartTakes(perk8) {
-        return smartKakera.colours
-            .filter(function(c) { var v = perk8 ? c.perk8 : c.normal; return v && v.take })
-            .map(function(c) { return c.colour })
+    // A line of kakera icons, by whichever is shorter: what it clicks, or what
+    // it leaves.
+    function smartClicks(label, perk8) {
+        function ids(take) {
+            return smartKakera.colours
+                .filter(function(c) { var v = perk8 ? c.perk8 : c.normal; return !!(v && v.take) === take })
+                .map(function(c) { return c.colour })
+        }
+        var takes = ids(true), leaves = ids(false)
+        if (!takes.length)
+            return { label: label, value: "only purple", tone: "" }
+        if (!leaves.length)
+            return { label: label, value: "every colour", tone: "" }
+        return takes.length > 6
+            ? { label: label + ", all but", value: "", tone: "", icons: leaves }
+            : { label: label, value: "", tone: "", icons: takes }
+    }
+    function smartLeast(need) {
+        return need > 0 ? compact(need) : "anything"
     }
     readonly property var smartRows: {
         if (!smartKakera || !smartKakera.ready)
             return [{ label: "colour lists", value: "until $bonus is read", tone: "" }]
         var s = smartKakera
+        if (s.learning)
+            return [
+                { label: "learning your rolls", value: s.buttons_seen + " / " + s.buttons_needed, tone: "accent" },
+                { label: "until then", value: "typical colour rates", tone: "" }
+            ]
         var typical = (s.typical.keys > 0 ? s.typical.keys + "+ keys" : "few keys")
             + (s.typical.starwish ? ", starwish" : "")
-        var rows = [
-            { label: "rolls with", value: typical, tone: "" },
-            { label: "clicking", value: "", tone: "", icons: smartTakes(false) }
-        ]
-        if (s.need_perk8 !== null)
-            rows.push({ label: "on perk 8", value: "", tone: "", icons: smartTakes(true) })
-        rows.push({ label: "least it takes", value: compact(s.need), tone: "" })
-        if (s.need_perk8 !== null)
-            rows.push({ label: "on perk 8", value: compact(s.need_perk8), tone: "" })
-        rows.push({ label: "1% power is worth", value: compact(s.price), tone: "" })
+        var perk8 = s.need_perk8 !== null
+        var rows = [{ label: "rolls with", value: typical, tone: "" }, smartClicks("clicking", false)]
+        if (perk8)
+            rows.push(smartClicks("on perk 8", true))
+        rows.push({ label: "least it takes", value: smartLeast(s.need), tone: "" })
+        if (perk8)
+            rows.push({ label: "on perk 8", value: smartLeast(s.need_perk8), tone: "" })
+        rows.push(s.price > 0
+            ? { label: "1% power is worth", value: compact(s.price), tone: "" }
+            : { label: "power", value: "enough for all", tone: "good" })
         return rows
     }
     readonly property bool powerSaveOn: smartKakeraOn || !!(powerSave && powerSave.enabled)

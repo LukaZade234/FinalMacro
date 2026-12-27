@@ -986,13 +986,12 @@ class KakeraReactor:
     ) -> None:
         """Click the free kakera a chaos spawn granted on a character we own.
 
-        These are real kakera reactions, but they never pass through
-        ``counts_toward_perk8_budget`` / ``record_kakera_clicks`` — the budget
-        accounting lives in :meth:`react`, and this is a separate path. Rather
-        than guess whether Mudae charges them against the daily 40, resync from
-        ``$ohu8`` afterwards and take its answer.
+        Mudae does not count them toward the daily 40 perk-8 clicks: three
+        ``$ohu8`` readings around 7 of them (2026-12-27) moved only by the paid
+        clicks. So there is nothing to resync. A resync here also counted the
+        chaos click twice: it runs before :meth:`react` records that click, and
+        ``$ohu8`` already includes it.
         """
-        clicked = False
         for index, btn in enumerate(buttons):
             custom_id = str(btn.get("custom_id") or "")
             if not custom_id:
@@ -1009,7 +1008,7 @@ class KakeraReactor:
                 emoji=emoji,
                 style=str(btn.get("style") or ""),
             )
-            result = await self._click_with_power_recovery(
+            await self._click_with_power_recovery(
                 message_id=message_id,
                 choice=choice,
                 cost=0.0,
@@ -1019,11 +1018,8 @@ class KakeraReactor:
                 perk8=False,
                 handle_spawns=False,
             )
-            clicked = clicked or result.confirmed or result.wait_timed_out
             if index + 1 < len(buttons):
                 await asyncio.sleep(_KAKERA_BETWEEN_CLICKS_SEC)
-        if clicked:
-            await self._request_click_resync()
 
     async def _claim_chaos_wish(
         self,

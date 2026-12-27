@@ -13,7 +13,6 @@ Item {
     property var sphereOptions: []
     property bool open: false
     property int activeStep: 0
-    property bool showAdvancedKakera: false
 
     readonly property var stepTitles: [
         "Rolling", "Claims", "Reactions", "$us", "Expert"
@@ -30,7 +29,8 @@ Item {
                            perk_8_budget_mode: false, perk_8_priority: true,
                            perk_8_budget_bypass_types: ["kakeraP"],
                            perk_8_types_allowed: [], auto_use_dk: false,
-                           perk_8_power_save: true, perk_8_power_window_hours: 4 },
+                           perk_8_power_save: true, perk_8_power_window_hours: 4,
+                           smart: false, smart_never: [] },
         us_roll_kakera: { override: false, skip_kakera: false, types_allowed: [] },
         us_mode: { us_batch_size: 100, us_reset_margin_minutes: 2,
                    us_keep_draining: false, us_stop_on_power_exhausted: false,
@@ -76,47 +76,13 @@ Item {
                 delete us.mode
                 draft.us_roll_kakera = us
             }
-            showAdvancedKakera = kakeraUsesAdvancedOptions()
         } catch (e) {
         }
-    }
-
-    function kakeraUsesAdvancedOptions() {
-        var k = draft.kakera_reaction || {}
-        if (k.require_perk_8)
-            return true
-        if (k.min_spheres !== null && k.min_spheres !== undefined)
-            return true
-        if (k.perk_8_budget_mode)
-            return true
-        if (k.low_power !== null && k.low_power !== undefined)
-            return true
-        return false
     }
 
     function setDraftField(block, key, value) {
         var d = JSON.parse(JSON.stringify(draft))
         d[block][key] = value
-        draft = d
-    }
-
-    function setLowPowerEnabled(on) {
-        var d = JSON.parse(JSON.stringify(draft))
-        if (on) {
-            d.kakera_reaction.low_power = d.kakera_reaction.low_power
-                || { below_percent: 30, types_allowed: [] }
-        } else {
-            d.kakera_reaction.low_power = null
-        }
-        draft = d
-    }
-
-    function setLowPowerField(key, value) {
-        var d = JSON.parse(JSON.stringify(draft))
-        if (!d.kakera_reaction.low_power) {
-            d.kakera_reaction.low_power = { below_percent: 30, types_allowed: [] }
-        }
-        d.kakera_reaction.low_power[key] = value
         draft = d
     }
 
@@ -366,43 +332,12 @@ Item {
                             checked: draft.kakera_reaction.enabled
                             onToggled: setDraftField("kakera_reaction", "enabled", checked)
                         }
-                        ColorChipPicker {
+                        KakeraRulesPanel {
                             Layout.fillWidth: true
-                            title: "Allowed kakera colors"
-                            options: kakeraOptions
-                            selected: draft.kakera_reaction.types_allowed || []
-                            onSelectionChanged: function(ids) {
-                                setDraftField("kakera_reaction", "types_allowed", ids)
-                            }
-                        }
-                        ThemedCheckBox {
-                            Layout.fillWidth: true
-                            text: "Use $dk when reaction power runs out"
-                            checked: !!draft.kakera_reaction.auto_use_dk
-                            onToggled: setDraftField("kakera_reaction", "auto_use_dk", checked)
-                        }
-                        ThemedCheckBox {
-                            Layout.fillWidth: true
-                            text: "Require chaos key"
-                            checked: !!draft.kakera_reaction.require_chaos_key
-                            onToggled: setDraftField("kakera_reaction", "require_chaos_key", checked)
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Label { text: "Advanced kakera options"; color: Theme.fgSecondary; font.pixelSize: 11; Layout.fillWidth: true }
-                            ThemedSwitch {
-                                checked: wizard.showAdvancedKakera
-                                onToggled: wizard.showAdvancedKakera = checked
-                            }
-                        }
-                        KakeraAdvancedPanel {
-                            Layout.fillWidth: true
-                            visible: wizard.showAdvancedKakera
-                            rules: wizard.draft
+                            visible: draft.kakera_reaction.enabled
+                            rules: draft.kakera_reaction
                             kakeraOptions: wizard.kakeraOptions
-                            onPatch: function(block, key, value) { setDraftField(block, key, value) }
-                            onPatchLowPower: function(key, value) { setLowPowerField(key, value) }
-                            onSetLowPowerEnabled: function(on) { setLowPowerEnabled(on) }
+                            onFieldChanged: function(key, value) { setDraftField("kakera_reaction", key, value) }
                         }
                         Label { text: "Spheres"; color: Theme.fgSecondary; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.topMargin: 8 }
                         ThemedCheckBox {

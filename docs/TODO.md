@@ -24,7 +24,7 @@ The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$w
 - **On heavy days it only ties** the best fixed list (red + rainbow, plus light, chaos and dark on perk 8): 27.1M against 27.2M a day on 2-12 November. Its lead comes from quieter days, where that list earns 35-40% less.
 - **Chaos's extras** are only partly counted: the free kakera it goes on to give (8% of its payout, 1,854 logged), not the rolls, spheres and power discounts.
 - Alts keep their colour lists for their own rolls.
-- Presets › Kakera is crowded: see `docs/mockups/kakera-page.html`.
+- ~~Presets › Kakera is crowded~~: rebuilt 2026-12-27 to `docs/mockups/kakera-page.html`, shared with the preset wizard.
 
 The design's replay, kept for the reasoning (`scripts/smart_kakera_bakeoff.py` replays the shipped code):
 

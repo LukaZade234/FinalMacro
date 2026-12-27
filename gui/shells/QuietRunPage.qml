@@ -451,9 +451,12 @@ Item {
                         visible: run.smartKakeraOn
                         text: !run.smartKakera || !run.smartKakera.ready
                             ? "Using the colour lists until $bonus is read."
-                            : "Clicks rolls worth " + run.compact(run.smartKakera.need) + " or more"
+                            : run.smartKakera.learning
+                            ? "Learning your rolls: " + run.smartKakera.buttons_seen + " of "
+                                + run.smartKakera.buttons_needed + " buttons seen."
+                            : "Least it takes: " + run.smartLeast(run.smartKakera.need)
                                 + (run.smartKakera.need_perk8 !== null
-                                    ? ", " + run.compact(run.smartKakera.need_perk8) + " on perk 8" : "") + "."
+                                    ? ", " + run.smartLeast(run.smartKakera.need_perk8) + " on perk 8" : "") + "."
                         color: Theme.dim
                         font.pixelSize: Theme.sizeSmall
                         wrapMode: Text.WordWrap

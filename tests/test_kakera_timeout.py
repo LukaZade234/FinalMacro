@@ -288,15 +288,10 @@ def test_kakera_perk8_timeout_resyncs_even_if_retry_succeeds():
     asyncio.run(_case())
 
 
-def test_free_kakera_clicks_trigger_a_perk8_resync():
-    """Chaos free kakera never pass through the budget accounting.
-
-    ``_click_free_kakera`` is a separate path from ``react``, so
-    ``counts_toward_perk8_budget`` / ``record_kakera_clicks`` never run for the
-    buttons a chaos spawn grants on a character we own. Whether Mudae charges
-    them against the daily 40 is not something the macro can tell from the
-    click, so it asks ``$ohu8`` instead of guessing — otherwise the local count
-    silently sits below Mudae's for the rest of the day.
+def test_free_kakera_clicks_do_not_touch_the_perk8_count():
+    """Mudae leaves chaos free kakera out of the daily 40 (``$ohu8`` readings of
+    2026-12-27). A resync here would land before ``react`` records the chaos
+    click itself, and count that one twice.
     """
 
     async def _case() -> None:
@@ -329,8 +324,8 @@ def test_free_kakera_clicks_trigger_a_perk8_resync():
             await reactor._click_free_kakera(7, buttons, character="Ariel")
 
         assert actions.clicks == ["free1", "free2"]
-        # One resync for the burst, not one per button.
-        assert called == [True]
+        assert called == []
+        assert state.kakera_clicks_today == 0
 
     asyncio.run(_case())
 

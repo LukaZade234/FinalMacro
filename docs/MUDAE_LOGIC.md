@@ -2036,9 +2036,10 @@ toggle is on.
 **The local click count is a stand-in, and Mudae is the authority.** Between
 `$ohu8` queries the macro counts its own paid clicks
 (`counts_toward_perk8_budget`), which drifts whenever a click's outcome is
-uncertain — the click can land even though the wait times out — or whenever a
-click happens outside that accounting, as chaos **free kakera** do. Both cases
-force a live `$ohu8` resync rather than a guess. (The uncertain-click resync
+uncertain — the click can land even though the wait times out. That forces a
+live `$ohu8` resync rather than a guess. Chaos **free kakera** need none: Mudae
+does not count them toward the 40 (7 of them on 2026-12-27, none in the three
+`$ohu8` readings around them). (The uncertain-click resync
 was briefly narrowed to perk-8 characters only, which showed up as the Run page
 reading 39/40 against Mudae's 40/40 for a whole day.)
 

@@ -259,7 +259,13 @@ class SmartKakera:
         now = self.clock()
         base_cost = kakera_base_cost_from_state(state)
         never = frozenset(getattr(rules, "smart_never", None) or ())
-        basis = (self._key(), bonuses, base_cost, never, int(now // DAY))
+        basis = (
+            self._key(), bonuses, base_cost, never, int(now // DAY),
+            # Known only once the account's sheets are applied to the state.
+            getattr(state, "power_max_percent", None),
+            getattr(state, "rolls_per_hour_net", None),
+            bool(getattr(rules, "auto_use_dk", False)),
+        )
         old = self._plan
         if old and self._plan_for == basis and (
             0 <= now - old.made_at < REPLAN_SEC
@@ -396,9 +402,8 @@ class SmartKakera:
                 take, why = value >= need, "perk8"
                 clicks -= int(take and clicks > 0)
             else:
-                take, why = value > need * (1 + _AT_PRICE), "price"
-                if not take and value >= need * (1 - _AT_PRICE):
-                    take = self._ahead(bar, inputs)
+                need *= 1 - _AT_PRICE if self._ahead(bar, inputs) else 1 + _AT_PRICE
+                take, why = value >= need, "price"
             if take:
                 bar -= cost
             out.append(Verdict(button, kind, take, value, cost, need, "" if take else why))
@@ -465,7 +470,10 @@ class SmartKakera:
             "need_perk8": least(eight),
             "price": round(plan.price),
             "rolls_a_day": round(plan.rolls_a_day),
+            # Until then the table is a guess for rolls that aren't the account's.
             "learning": sum(window.buttons.values()) < _TRUST_BUTTONS,
+            "buttons_seen": sum(window.buttons.values()),
+            "buttons_needed": _TRUST_BUTTONS,
             "power": round(inputs.power),
             "max_power": round(inputs.max_power),
             "clicks_left": self._clicks_left(state) if has_perk8 else None,

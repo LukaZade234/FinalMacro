@@ -14,9 +14,10 @@ Item {
 
     readonly property bool on: smartOn || !!(status && status.enabled)
     readonly property bool smartOn: !!(smart && smart.enabled)
+    readonly property bool smartKnows: !!(smart && smart.ready && !smart.learning)
 
     function short_(n) {
-        return n >= 1000 ? Math.round(n / 1000) + "k" : String(n)
+        return n <= 0 ? "anything" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n)
     }
 
     function takes(perk8) {
@@ -89,18 +90,24 @@ Item {
                 tone: "warn"
             }
             StatusChip {
-                visible: !!(root.smart && root.smart.ready)
+                visible: !!(root.smart && root.smart.ready && root.smart.learning)
+                label: "Learning your rolls"
+                value: visible ? root.smart.buttons_seen + " / " + root.smart.buttons_needed : ""
+                tone: "active"
+            }
+            StatusChip {
+                visible: root.smartKnows
                 label: "Takes from"
                 value: visible ? root.short_(root.smart.need) : ""
             }
             StatusChip {
-                visible: !!(root.smart && root.smart.ready && root.smart.need_perk8 !== null)
+                visible: root.smartKnows && root.smart.need_perk8 !== null
                 label: "On perk 8 from"
                 value: visible ? root.short_(root.smart.need_perk8) : ""
             }
             KakeraIcons {
                 height: 24
-                colours: root.smart && root.smart.ready ? root.takes(false) : []
+                colours: root.smartKnows ? root.takes(false) : []
             }
         }
 

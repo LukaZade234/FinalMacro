@@ -282,6 +282,8 @@ class AppBridge(QObject):
             for _ in range(2)
         )
         self._smart_status: tuple[float, dict[str, Any]] | None = None
+        # The account and channel profile ``_macro_state`` was filled for.
+        self._state_scope: tuple[str, str] = ("", "")
         # Alts › Ledger › Pass to main: what each alt is busy with, and the
         # last outcome line, keyed by account id.
         self._alt_pass_busy: dict[str, str] = {}
@@ -1044,6 +1046,27 @@ class AppBridge(QObject):
         account_id, channel = self._smart_scope()
         return f"{account_id}:{channel.channel_id if channel else ''}"
 
+    def _smart_state(self) -> AccountState:
+        """The Run account's state. Before a connect the live one is blank, so
+        what is on disk is used: caps, ``$dk`` timer and perk-8 count."""
+        account_id, channel = self._smart_scope()
+        if channel is None or self._state_scope == (account_id, channel.id):
+            return self._macro_state
+        from macro.perk8_daily import apply_record_to_state, load_perk8_record
+        from macro.runtime_store import apply_timers_to_state, load_runtime_record
+        from macro.sheet_caps import apply_sheet_caps
+
+        state = AccountState()
+        daily = self._get_daily_resets_for(account_id, channel.id)
+        apply_record_to_state(state, load_perk8_record(daily))
+        bonus, shop = (
+            self._profiles.account_sheet(channel, kind, account_id=account_id).fields
+            for kind in ("bonus", "shop")
+        )
+        apply_sheet_caps(state, bonus=bonus, shop=shop)
+        apply_timers_to_state(state, load_runtime_record(daily), settings=channel.settings)
+        return state
+
     def _smart_bonuses(self) -> Any:
         """The Run account's bonuses at today's event and premium, or ``None``."""
         from macro.kakera_value import KakeraBonuses, rates_now
@@ -1074,7 +1097,7 @@ class AppBridge(QObject):
             return None
         now = time.monotonic()
         if self._smart_status is None or now - self._smart_status[0] > 5.0:
-            self._smart_status = (now, self._smart_kakera.status(self._macro_state, rules))
+            self._smart_status = (now, self._smart_kakera.status(self._smart_state(), rules))
         return self._smart_status[1]
 
     @Slot(str, result=str)
@@ -1084,7 +1107,7 @@ class AppBridge(QObject):
         if not preset or not preset.kakera_reaction.smart:
             return "{}"
         return json.dumps(
-            self._smart_kakera_preview.status(self._macro_state, preset.kakera_reaction)
+            self._smart_kakera_preview.status(self._smart_state(), preset.kakera_reaction)
         )
 
     def _event_days(self, kind: str, account_id: str, days: int = 14):
@@ -2743,6 +2766,7 @@ class AppBridge(QObject):
             load_runtime_record,
         )
 
+        self._state_scope = (account_id, channel_profile_id)
         if not account_id or not channel_profile_id:
             self._macro_state.run_channel_id = ""
             self._apply_sheet_caps_to_run_state(channel_profile_id)

@@ -130,6 +130,13 @@ def test_own_rolls_take_over_within_the_first_hour():
     assert s.plan(st, RULES).price > 2 * before
 
 
+def test_plan_is_remade_once_the_account_is_known():
+    s, st = smart(), state()
+    before = s.plan(st, RULES)
+    st.rolls_per_hour_net, st.power_max_percent = 132, 480
+    assert s.plan(st, RULES) is not before
+
+
 def test_perk8_clicks_wait_for_better_buttons_until_the_day_runs_out():
     s, st = smart(), state(power=150, clicks=39, pool=150)
     for hour in range(4 * 24):
@@ -179,6 +186,14 @@ def test_status_lists_every_paid_colour_best_first():
     values = [c["normal"]["value"] for c in status["colours"]]
     assert len(values) == 10 and values == sorted(values, reverse=True)
     assert status["need_perk8"] is not None
+
+
+def test_status_never_skips_a_colour_that_reaches_the_least_it_takes():
+    s, st = smart(), state()
+    play_days(s, st, roll("kakera"), roll("kakeraY"), roll("kakeraR"))
+    status = s.status(st, RULES)
+    for colour in status["colours"]:
+        assert colour["normal"]["take"] == (colour["normal"]["value"] >= status["need"])
 
 
 # --- history ------------------------------------------------------------------------
@@ -248,6 +263,20 @@ def test_us_rolls_keep_their_own_colour_list_and_skip():
     assert rules.smart and "kakeraW" not in rules.smart_never and "kakeraR" in rules.smart_never
     config.us_roll_kakera.skip_kakera = True
     assert not config.kakera_rules_for_roll(us_roll=True).enabled
+
+
+def test_every_kakera_rule_has_a_control():
+    from dataclasses import fields
+    from pathlib import Path
+
+    folder = Path(__file__).resolve().parent.parent / "gui" / "components"
+    names = ("KakeraRulesPanel", "SmartKakeraPanel", "OwnKakeraPanel")
+    text = "".join((folder / f"{name}.qml").read_text(encoding="utf-8") for name in names)
+    missing = [
+        f.name for f in fields(KakeraReactionRules)
+        if f.name != "enabled" and f'fieldChanged("{f.name}"' not in text
+    ]
+    assert not missing
 
 
 # --- reactor -----------------------------------------------------------------------------

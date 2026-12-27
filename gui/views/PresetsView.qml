@@ -18,14 +18,11 @@ Item {
     property string editingPresetId: ""
     property var rules: ({})
     property bool _ready: false
-    property bool showAdvancedKakera: false
     property int activeSection: 0
 
     readonly property var sectionLabels: [
         "Rolling", "Claims", "Kakera", "Spheres", "$us", "Expert"
     ]
-
-    readonly property bool smartKakera: !!(rules.kakera_reaction && rules.kakera_reaction.smart)
 
     readonly property var kakeraOptions: [
         { id: "kakeraP", label: "Purple",  color: "#9d7cd8", icon: "../assets/kakera/KakeraP.png"  },
@@ -74,7 +71,6 @@ Item {
     function loadRules() {
         if (!editingPresetId) {
             rules = {}
-            showAdvancedKakera = false
             return
         }
         try {
@@ -82,20 +78,6 @@ Item {
         } catch (e) {
             rules = {}
         }
-        showAdvancedKakera = kakeraUsesAdvancedOptions()
-    }
-
-    function kakeraUsesAdvancedOptions() {
-        var k = rules.kakera_reaction || {}
-        if (k.require_perk_8)
-            return true
-        if (k.min_spheres !== null && k.min_spheres !== undefined)
-            return true
-        if (k.perk_8_budget_mode)
-            return true
-        if (k.low_power !== null && k.low_power !== undefined)
-            return true
-        return false
     }
 
     function patch(block, key, value) {
@@ -106,23 +88,6 @@ Item {
         blockObj[key] = value
         patchObj[block] = blockObj
         App.updatePresetRules(editingPresetId, JSON.stringify(patchObj))
-    }
-
-    function patchLowPower(key, value) {
-        if (!_ready || !editingPresetId)
-            return
-        var patchObj = { kakera_reaction: { low_power: {} } }
-        patchObj.kakera_reaction.low_power[key] = value
-        App.updatePresetRules(editingPresetId, JSON.stringify(patchObj))
-    }
-
-    function setLowPowerEnabled(on) {
-        if (!_ready || !editingPresetId)
-            return
-        var payload = on
-            ? { kakera_reaction: { low_power: { below_percent: 30, types_allowed: [] } } }
-            : { kakera_reaction: { low_power: null } }
-        App.updatePresetRules(editingPresetId, JSON.stringify(payload))
     }
 
     function getField(block, key) {
@@ -538,124 +503,17 @@ Item {
                     RuleBlockCard {
                         Layout.fillWidth: true
                         title: "Kakera reaction"
-                        subtitle: (rules.kakera_reaction && rules.kakera_reaction.enabled)
-                            ? (presetsRoot.smartKakera ? "Kakera buttons are clicked by what they are worth."
-                                : "Click kakera buttons on rolls that pass these filters.")
-                            : "Kakera buttons will not be clicked."
+                        subtitle: enabled_ ? "" : "Kakera buttons will not be clicked."
                         enabled_: rules.kakera_reaction ? rules.kakera_reaction.enabled : false
                         onEnabledToggled: function(value) { patch("kakera_reaction", "enabled", value) }
 
-                        RowLayout {
+                        KakeraRulesPanel {
                             Layout.fillWidth: true
-                            spacing: 12
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-
-                                Label {
-                                    text: "Smart kakera"
-                                    color: Theme.fgPrimary
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: "Clicks by what each button is worth, and saves power and perk-8 clicks for better ones when enough rolls are still coming. Replaces the colour lists, perk-8 budget and power saving, which come back when it is off."
-                                    color: Theme.fgMuted
-                                    font.pixelSize: 11
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-
-                            ThemedSwitch {
-                                checked: presetsRoot.smartKakera
-                                onToggled: patch("kakera_reaction", "smart", checked)
-                            }
-                        }
-
-                        SmartKakeraPanel {
-                            Layout.fillWidth: true
-                            visible: presetsRoot.smartKakera
                             rules: presetsRoot.rules.kakera_reaction || ({})
                             kakeraOptions: presetsRoot.kakeraOptions
                             presetId: presetsRoot.editingPresetId
                             onFieldChanged: function(key, value) {
                                 presetsRoot.patch("kakera_reaction", key, value)
-                            }
-                        }
-
-                        ColorChipPicker {
-                            Layout.fillWidth: true
-                            visible: !presetsRoot.smartKakera
-                            title: "Kakera colors (none = any)"
-                            options: kakeraOptions
-                            selected: rules.kakera_reaction ? (rules.kakera_reaction.types_allowed || []) : []
-                            onSelectionChanged: function(ids) {
-                                patch("kakera_reaction", "types_allowed", ids)
-                            }
-                        }
-
-                        ThemedCheckBox {
-                            Layout.fillWidth: true
-                            visible: !presetsRoot.smartKakera
-                            text: "Use $dk when reaction power runs out"
-                            checked: rules.kakera_reaction ? !!rules.kakera_reaction.auto_use_dk : false
-                            onToggled: patch("kakera_reaction", "auto_use_dk", checked)
-                        }
-
-                        ThemedCheckBox {
-                            Layout.fillWidth: true
-                            visible: !presetsRoot.smartKakera
-                            text: "Require chaos key"
-                            checked: rules.kakera_reaction ? !!rules.kakera_reaction.require_chaos_key : false
-                            onToggled: patch("kakera_reaction", "require_chaos_key", checked)
-                        }
-
-                        ColorChipPicker {
-                            Layout.fillWidth: true
-                            visible: !presetsRoot.smartKakera && !!(rules.kakera_reaction && rules.kakera_reaction.require_chaos_key)
-                            title: "Ignore chaos key requirement for"
-                            options: kakeraOptions
-                            selected: rules.kakera_reaction
-                                ? (rules.kakera_reaction.require_chaos_key_bypass_types || ["kakeraP"])
-                                : ["kakeraP"]
-                            onSelectionChanged: function(ids) {
-                                patch("kakera_reaction", "require_chaos_key_bypass_types", ids)
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: !presetsRoot.smartKakera
-                            spacing: 8
-
-                            Label {
-                                text: "Advanced kakera options"
-                                color: Theme.fgSecondary
-                                font.pixelSize: 11
-                                Layout.fillWidth: true
-                            }
-
-                            ThemedSwitch {
-                                checked: presetsRoot.showAdvancedKakera
-                                onToggled: presetsRoot.showAdvancedKakera = checked
-                            }
-                        }
-
-                        KakeraAdvancedPanel {
-                            Layout.fillWidth: true
-                            visible: !presetsRoot.smartKakera && presetsRoot.showAdvancedKakera
-                            rules: presetsRoot.rules
-                            kakeraOptions: presetsRoot.kakeraOptions
-                            onPatch: function(block, key, value) {
-                                presetsRoot.patch(block, key, value)
-                            }
-                            onPatchLowPower: function(key, value) {
-                                presetsRoot.patchLowPower(key, value)
-                            }
-                            onSetLowPowerEnabled: function(on) {
-                                presetsRoot.setLowPowerEnabled(on)
                             }
                         }
                     }
