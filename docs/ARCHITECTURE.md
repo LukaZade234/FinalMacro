@@ -369,13 +369,34 @@ against.** The rules live in code, not in each feature:
 | `macro/preset_scope.py` | Every `MacroConfig` field is `ACCOUNT` (roll command, claim/kakera/sphere rules, `$kl`: the alt's own preset, else the main's), `SESSION` (prefix, roll pacing, claim window, notification mode, force divorce: always the main's), or `MAIN_ONLY` (all `$us` settings, switched off for alts). `alt_config(main, own)` builds an alt's config. A test fails on any unclassified field. |
 | `macro/alt_rules.py` | `AltRules`: the Claims / Kakera / Spheres parts. The tiers (`support`, `shared`, `independent`) fill all three; `tier_of` derives the tier from the parts (else `custom`), so it is never stored on its own. |
 | `gui/alts_store.py` | `settings.json › alts`: the turn order and the rules per alt. `alt_ids()` reconciles them with the accounts' types. |
-| `macro/account_pool.py` | `AccountPool`: one monitor, `DiscordActions` and `AccountState` per alt. Alt connections only feed their own waiter. The main's monitor already records rolls for the feed and logs, and an alt must not record them twice. A failed or tokenless alt is left out of the turn order. Notification mode is the main's: `release/restore_for_notifications` follow the main's disconnect and reconnect. |
+| `macro/account_pool.py` | `AccountPool`: one monitor, `DiscordActions` and `AccountState` per alt. Alt connections only feed their own waiter. The main's monitor already records rolls for the feed and logs, and an alt must not record them twice. Each alt has a keeper task that keeps it connected (see **Staying connected**). Notification mode is the main's: `release/restore_for_notifications` follow the main's disconnect and reconnect. |
 | `macro/tu_apply.py` | `apply_tu_fields(state, fields)`, shared by the main's engine and the alts. |
 
 `DiscordActions.set_lane(coordinator, account_id, own_names)` routes
 `send_command` / `send_text` through the lane. It is only set while alts are
 up; a solo run is unchanged. With a lane set, `wait_for_tu` accepts only the
 account's own `$tu`, using the `tu_user` field (`**name**, you can claim…`).
+
+**Staying connected** (`AccountPool._keep`, one task per alt):
+- `AltSession.link` is the connection (`up`, `connecting`, `offline`,
+  `standby`, `reading $tu`, `token refused` …); `status` is only what the alt
+  is doing, since every action saves and restores it. `AltSession.connected`
+  needs `link` up *and* a live gateway, so a drop takes the alt out of every
+  trigger at once.
+- A drop gets 3 s for discord.py's own resume, then a fresh gateway. Failed
+  attempts pause 10, 20, 40, 80, then 120 s. A refused token isn't retried
+  until Alts is turned off and on.
+- The main waits for none of it: `restore_for_notifications` returns at once.
+  The one exception is the force-divorce step (`alt_fd_settle`), which waits up
+  to 5 s for alts still on their *first* attempt after a reconnect, because it
+  decides there and then whether an alt can claim this cycle. Alts that failed
+  or dropped are never waited for.
+- An alt that comes up after the session's `$tu` round reads its own `$tu`
+  before it joins the turn order. Its once-a-day steps run at the end of that
+  batch (`take_late` → `AltDaily.run_due`), when nobody is rolling.
+- `ChannelMonitor.managed` is set on alts: a send or click waits for the keeper
+  instead of reconnecting itself, which would hold the command lane.
+- The feed (and session log) says when an alt can't connect, drops, and is back.
 
 **Bridge** (`gui/bridge.py`, "multi-account: alts"): `_start_alts` runs after
 the main connects (and when Alts is switched on mid-run); `_stop_alts` runs

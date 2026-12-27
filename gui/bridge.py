@@ -3571,7 +3571,8 @@ class AppBridge(QObject):
             self._on_notification_standby(False)
             self._on_macro_state()
             if self._alt_pool is not None:
-                await self._alt_pool.restore_for_notifications()
+                # Returns at once: the main never waits for an alt to connect.
+                self._alt_pool.restore_for_notifications()
         else:
             self._on_status("Reconnect timed out (notification mode)")
             self._on_connected(False)
@@ -3859,7 +3860,7 @@ class AppBridge(QObject):
         return self._run_account_id or self._accounts.active_account_id
 
     async def _start_alts(self, main_id: str, channel_id: int) -> None:
-        from macro.account_pool import AccountPool, AltSpec
+        from macro.account_pool import FARM_WAIT_SEC, AccountPool, AltSpec
         from macro.preset_scope import alt_config
         from macro.turns import ChannelCoordinator
 
@@ -3911,6 +3912,8 @@ class AppBridge(QObject):
         pool.set_main(self._actions, main_user_id, lambda: list(self._macro_state.own_usernames))
         self._append_activity_log(f"Alts: connecting {len(specs)}…")
         await pool.start(specs, int(channel_id))
+        if self._alt_pool is not pool:
+            return  # switched off (or moved channel) while they were connecting
         for acc in list(pool.sessions):
             self._refresh_alt_sheets(acc)
         from macro.alt_kakera import AltKakera
@@ -3954,6 +3957,9 @@ class AppBridge(QObject):
                 # Like the main, the alts $tu when a session starts rolling,
                 # not when they connect; then each alt's once-a-day steps
                 # (minigames, the daily pass), before the main's first roll.
+                # Any still in standby (the main came back by another route)
+                # start connecting now and catch up by themselves.
+                pool.restore_for_notifications()
                 await pool.refresh_all()
                 await alt_daily.run_due()
                 self._on_alts_live()
@@ -3977,7 +3983,16 @@ class AppBridge(QObject):
                         # roll must not take one as its answer.
                         self._actions.drain_queue()
                 await alt_claims.give_pending()
+                if int(self._macro_state.rolls_left or 0) <= 0:
+                    # Not connected yet when the session started: their
+                    # once-a-day steps, now that nobody is rolling.
+                    late = pool.take_late()
+                    if late:
+                        await alt_daily.run_due(late)
+                        if self._actions:
+                            self._actions.drain_queue()
                 await alt_passing.batch_end()
+                pool.session_over()
                 self._on_alts_live()
 
             self._engine.alt_spare_claim = alt_claims.offer
@@ -3989,6 +4004,7 @@ class AppBridge(QObject):
 
             # Force-divorce alt cycles: one per alt with a claim, before the main's.
             self._engine.alt_fd_ready = alt_claims.farm_ready
+            self._engine.alt_fd_settle = lambda: pool.first_tries(FARM_WAIT_SEC)
             self._engine.alt_fd_claim = alt_claims.claim_for_farm
             self._engine.alt_fd_return = alt_fd_return
             # The main divorces the target straight from the alt holding it;
@@ -4059,6 +4075,7 @@ class AppBridge(QObject):
             self._engine.alt_spare_claim = None
             self._engine.alt_batch_end = None
             self._engine.alt_fd_ready = None
+            self._engine.alt_fd_settle = None
             self._engine.alt_fd_claim = None
             self._engine.alt_fd_return = None
             self._engine.alt_user_id = None

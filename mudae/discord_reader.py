@@ -112,6 +112,13 @@ class ChannelMonitor:
         self._pending_macro_command: str | None = None
         self.macro_active = False
         self._connect_task: asyncio.Task[None] | None = None
+        # True for an alt (macro/account_pool.py), whose keeper does the
+        # reconnecting: a send or click then only waits for the gateway to
+        # come back instead of opening a new one itself, and a connect that
+        # has already failed is reported at once.
+        self.managed = False
+        # The last connect ended because Discord rejected the token.
+        self.login_refused = False
         self._tick_waiters: dict[int, asyncio.Future[bool]] = {}
         # Messages Mudae has ticked / crossed lately, so a wait that starts
         # *after* the reaction landed still sees it. Without this, a tick that
@@ -126,8 +133,33 @@ class ChannelMonitor:
         if self._connect_task is not None and not self._connect_task.done():
             return await self.wait_ready(timeout=30.0)
         self._ready = asyncio.Event()
+        self.login_refused = False
         self._connect_task = asyncio.create_task(self.connect(), name="discord-connect")
+        if self.managed:
+            return await self._ready_or_failed(self._connect_task, timeout=30.0)
         return await self.wait_ready(timeout=30.0)
+
+    async def _ready_or_failed(self, connecting: asyncio.Task[None], *, timeout: float) -> bool:
+        """Like :meth:`wait_ready`, but a connect that dies answers at once.
+
+        Only for ``managed`` monitors: the main's retry counts were chosen
+        around the full wait, so failing faster would make it give up sooner.
+        """
+        ready = asyncio.create_task(self._ready.wait())
+        try:
+            await asyncio.wait(
+                {ready, connecting}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            ready.cancel()
+        if self._ready.is_set():
+            return True
+        if connecting.done() and not connecting.cancelled():
+            exc = connecting.exception()
+            if exc is not None:
+                self.login_refused = isinstance(exc, discord.LoginFailure)
+                self.last_transport_error = f"{type(exc).__name__}: {exc}"
+        return False
 
     async def stop_background(self) -> None:
         """Close the gateway and cancel the background connect task."""
@@ -754,6 +786,8 @@ class ChannelMonitor:
         discord.py resumes dropped sockets on its own, and a full
         :meth:`force_reconnect` is far more disruptive than waiting a moment,
         so this only escalates when the client has not come back by itself.
+        A ``managed`` monitor never escalates: its keeper reconnects it, and
+        doing it here too would hold the shared command lane meanwhile.
         """
         if self.is_connected:
             return True
@@ -763,6 +797,8 @@ class ChannelMonitor:
             await asyncio.sleep(_RESUME_POLL_SEC)
             if self.is_connected:
                 return True
+        if self.managed:
+            return False
         return await self.force_reconnect()
 
 

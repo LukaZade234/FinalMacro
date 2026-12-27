@@ -225,6 +225,9 @@ class RollCycleEngine:
         # can claim the target now; have one claim it (returns who and the
         # payout, or None); and its $give back to the main (True when given).
         self.alt_fd_ready: Callable[[], bool] | None = None
+        # A short wait for alts still coming up with the main, before the farm
+        # asks what they can do.
+        self.alt_fd_settle: Callable[[], Awaitable[None]] | None = None
         self.alt_fd_claim: Callable[[RollRecord], Awaitable[dict[str, Any] | None]] | None = None
         self.alt_fd_return: Callable[[str, str], Awaitable[bool]] | None = None
         # Which alt account a Discord username is (None: not ours), and which
@@ -801,6 +804,8 @@ class RollCycleEngine:
         session = self._force_divorce
         if session is None or not session.active or self._stop.is_set():
             return False
+        if self.alt_fd_settle is not None:
+            await self.alt_fd_settle()
         session.ready_for_next_cycle()
         if session.needs_target(str(mudae_daily_date(utc_now()))):
             override = str(

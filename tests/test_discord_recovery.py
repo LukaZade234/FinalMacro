@@ -10,6 +10,7 @@ from mudae.discord_errors import is_fatal_runtime_error, is_transient_discord_er
 from macro.roll_cycle import RollCycleEngine
 from macro.config import CharacterClaimRules, MacroConfig
 from macro.state import AccountState
+from mudae.discord_reader import ChannelMonitor
 
 
 class _FakeClient:
@@ -652,3 +653,40 @@ def test_late_roll_is_read_from_channel_history_when_the_queue_is_empty():
         assert missed is None
 
     asyncio.run(_case())
+
+
+# ---- managed monitors: an alt's keeper reconnects it (2026-12-27) ----------
+
+
+def test_a_managed_monitor_waits_for_its_keeper_instead_of_reconnecting():
+    """Reconnecting inside a send held the shared command lane for up to 30 s."""
+    monitor = ChannelMonitor(token="x", channel_id=1)
+    monitor.managed = True
+    monitor._client = _FakeClient(closed=True)  # type: ignore[assignment]
+    monitor.force_reconnect = AsyncMock(return_value=True)  # type: ignore[method-assign]
+
+    async def run() -> None:
+        with patch("mudae.discord_reader.asyncio.sleep", new=AsyncMock()):
+            assert await monitor.ensure_connected() is False
+
+    asyncio.run(run())
+    monitor.force_reconnect.assert_not_called()
+
+
+def test_a_managed_monitor_reports_a_refused_token_at_once():
+    import discord
+
+    monitor = ChannelMonitor(token="x", channel_id=1)
+    monitor.managed = True
+
+    async def refuse() -> None:
+        raise discord.LoginFailure("Improper token has been passed.")
+
+    monitor.connect = refuse  # type: ignore[method-assign]
+
+    async def run() -> None:
+        assert await asyncio.wait_for(monitor.start_background(), 1) is False
+
+    asyncio.run(run())
+    assert monitor.login_refused is True
+    assert "LoginFailure" in monitor.last_transport_error

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from asyncio import sleep as _real_sleep  # conftest makes asyncio.sleep instant
 from types import SimpleNamespace
 
 from macro.account_pool import AccountPool, AltSpec
@@ -91,7 +92,9 @@ def test_notification_standby_takes_alts_out_of_turns_and_back():
         await pool.start([_spec("a1"), _spec("a2")], 1)
         await pool.release_for_notifications()
         assert coord.alts == []
-        await pool.restore_for_notifications()
+        pool.restore_for_notifications()  # returns at once: the main never waits
+        assert coord.alts == []
+        await pool.first_tries(1)
         assert coord.alts == ["a1", "a2"]
 
     asyncio.run(run())
@@ -370,8 +373,319 @@ def test_an_alt_that_misses_one_reconnect_is_tried_again_the_next_hour():
         for fail in (True, False):
             await pool.release_for_notifications()
             monitors[0].fail = fail
-            await pool.restore_for_notifications()
+            pool.restore_for_notifications()
+            await pool.first_tries(1)
             up.append(pool.coordinator.alts)
         return up
 
     assert asyncio.run(go()) == [[], ["alt1"]]
+
+
+# ---- keeping alts connected (2026-12-27) ----------------------------------
+
+
+def _kept_pool(fail=(), tu=True):
+    """A pool whose keepers run on a fast clock; ``mon.is_connected`` drops one."""
+    import macro.account_pool as ap
+
+    log: list[str] = []
+    pauses: list[float] = []
+    monitors: dict[str, FakeMonitor] = {}
+
+    async def quick(sec):
+        if sec != ap.LINK_POLL_SEC:
+            pauses.append(sec)
+        await _real_sleep(0.001)
+
+    def make_monitor(token, channel_id, on_parsed):
+        mon = FakeMonitor(token, channel_id, on_parsed, fail=token in fail)
+        monitors[token] = mon
+
+        def reply():
+            parsed = ParseResult(kind=MessageKind.TU, summary="", fields=parse_tu(_tu(token)).fields, warnings=[])
+            mon.on_parsed(SimpleNamespace(is_mudae=True, content=_tu(token), message_id=5), parsed)
+
+        mon.after_send = reply if tu else None
+        return mon
+
+    pool = AccountPool(
+        ChannelCoordinator("main", [], command_gap=0, reply_hold=0),
+        make_monitor=make_monitor, make_actions=DiscordActions, log=log.append, keeper_sleep=quick,
+    )
+    return SimpleNamespace(pool=pool, mons=monitors, log=log, pauses=pauses, coord=pool.coordinator)
+
+
+async def _until(check, timeout=2.0):
+    end = asyncio.get_running_loop().time() + timeout
+    while not check():
+        assert asyncio.get_running_loop().time() < end, "never happened"
+        await _real_sleep(0.002)
+
+
+def test_a_dropped_alt_is_noticed_at_once_and_reconnected():
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1"), _spec("a2")], 1)
+        t.mons["a1"].fail = True  # the first tries at coming back fail
+        t.mons["a1"].is_connected = False
+        # No waiting for the keeper: it may not act from this moment.
+        assert [s.account_id for s in t.pool.connected_sessions()] == ["a2"]
+        assert t.pool.snapshot()[0]["status"] == "offline"
+        await _until(lambda: len(t.pauses) >= 3)
+        assert t.coord.alts == ["a2"]
+        t.mons["a1"].fail = False
+        await _until(lambda: t.coord.alts == ["a1", "a2"])
+        assert t.mons["a1"].sent == []  # no session running: no $tu
+        await t.pool.stop()
+        return t
+
+    t = asyncio.run(go())
+    assert t.pauses == sorted(t.pauses)
+    assert any("a1 lost its connection" in line for line in t.log)
+    assert any("a1 is connected again" in line for line in t.log)
+
+
+def test_a_resume_within_the_grace_is_not_a_reconnect():
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        t.mons["a1"].is_connected = False
+        await _real_sleep(0)
+        t.mons["a1"].is_connected = True
+        await _real_sleep(0.03)
+        assert t.coord.alts == ["a1"]
+        await t.pool.stop()
+        return t.log
+
+    assert asyncio.run(go()) == ["Alts: 1/1 connected"]
+
+
+def test_an_alt_that_never_connected_is_retried_without_notification_mode():
+    async def go():
+        t = _kept_pool(fail={"a1"})
+        assert await t.pool.start([_spec("a1"), _spec("a2")], 1) == 1
+        t.mons["a1"].fail = False
+        await _until(lambda: t.coord.alts == ["a1", "a2"])
+        await t.pool.stop()
+        return t.log
+
+    log = asyncio.run(go())
+    assert sum("could not connect" in line for line in log) == 1
+
+
+def test_an_alt_back_mid_session_reads_its_tu_before_it_may_act():
+    async def go():
+        t = _kept_pool(fail={"a1"})
+        await t.pool.start([_spec("a1"), _spec("a2")], 1)
+        await t.pool.refresh_all()  # the session's $tu round, without a1
+        assert t.mons["a1"].sent == [] and t.mons["a2"].sent == ["tu"]
+        seen = []
+        t.pool._on_change = lambda: seen.append((t.pool.sessions["a1"].link, "a1" in t.coord.alts))
+        t.mons["a1"].fail = False
+        await _until(lambda: "a1" in t.coord.alts)
+        assert ("reading $tu", False) in seen
+        assert t.mons["a1"].sent == ["tu"]
+        assert t.pool.sessions["a1"].state.claim_available is True
+        # Its once-a-day steps are offered once, at the end of the batch.
+        assert [s.account_id for s in t.pool.take_late()] == ["a1"]
+        assert t.pool.take_late() == []
+        t.pool._on_change = lambda: None
+        await t.pool.stop()
+
+    asyncio.run(go())
+
+
+def test_a_refused_token_is_not_tried_again():
+    async def go():
+        t = _kept_pool(fail={"a1"})
+        real = t.pool._make_monitor
+
+        def refused(*args):
+            mon = real(*args)
+            mon.login_refused = True
+            return mon
+
+        t.pool._make_monitor = refused
+        await t.pool.start([_spec("a1")], 1)
+        await _real_sleep(0.02)
+        assert t.pauses == []
+        await t.pool.release_for_notifications()
+        t.pool.restore_for_notifications()
+        assert t.pool.sessions["a1"].link == "token refused"
+        return t.log
+
+    assert any("refused its token" in line for line in asyncio.run(go()))
+
+
+def test_an_action_ending_after_the_release_does_not_strand_the_alt():
+    """Its ``finally`` puts "watching" back; the restore used to go by that."""
+
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        await t.pool.release_for_notifications()
+        t.pool.sessions["a1"].status = "watching"
+        assert t.pool.snapshot()[0]["status"] == "standby"
+        t.pool.restore_for_notifications()
+        await t.pool.first_tries(1)
+        assert t.coord.alts == ["a1"]
+        await t.pool.stop()
+
+    asyncio.run(go())
+
+
+def test_the_main_does_not_wait_for_a_slow_alt():
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1"), _spec("a2")], 1)
+        await t.pool.release_for_notifications()
+        gate = asyncio.Event()
+
+        async def slow():
+            await gate.wait()
+            t.mons["a1"].is_connected = True
+            return True
+
+        t.mons["a1"].start_background = slow
+        t.pool.restore_for_notifications()
+        await _until(lambda: t.coord.alts == ["a2"])
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        await t.pool.first_tries(0.05)  # the farm's wait is bounded
+        assert loop.time() - began < 1
+        # And leaving again ends the attempt instead of waiting it out.
+        await asyncio.wait_for(t.pool.release_for_notifications(), 1)
+        assert t.pool.sessions["a1"].keeper is None
+        gate.set()
+        await t.pool.stop()
+
+    asyncio.run(go())
+
+
+def test_release_ends_a_keeper_whose_cancel_was_swallowed():
+    """``ChannelMonitor.stop_background`` swallows a cancel while it awaits its task."""
+
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1")], 1)
+        await t.pool.release_for_notifications()
+
+        async def stubborn():
+            try:
+                await _real_sleep(30)
+            except asyncio.CancelledError:
+                pass
+            await _real_sleep(30)
+
+        t.mons["a1"].start_background = stubborn
+        t.pool.restore_for_notifications()
+        await _real_sleep(0.01)
+        await asyncio.wait_for(t.pool.release_for_notifications(), 3)
+        assert t.pool.sessions["a1"].link == "standby"
+
+    asyncio.run(go())
+
+
+def test_a_real_monitor_under_the_keeper_drops_reconnects_and_closes():
+    """The fakes above skip ``ChannelMonitor``'s own reconnect and cancel handling."""
+    from mudae.discord_reader import ChannelMonitor
+
+    class Client:
+        def __init__(self):
+            self.closed = False
+            self.user = SimpleNamespace(id=7, name="a1", global_name=None, display_name=None)
+
+        def is_closed(self):
+            return self.closed
+
+        async def close(self):
+            self.closed = True
+
+    opened: list[Client] = []
+
+    class Monitor(ChannelMonitor):
+        hang = False
+
+        async def connect(self):
+            self._client = Client()
+            opened.append(self._client)
+            if not self.hang:
+                self._connected = True
+                self._ready.set()
+            await asyncio.Event().wait()
+
+    async def quick(_sec):
+        await _real_sleep(0.001)
+
+    async def go():
+        log: list[str] = []
+        pool = AccountPool(
+            ChannelCoordinator("main", []),
+            make_monitor=lambda token, channel, on_parsed: Monitor(token, channel, on_parsed=on_parsed),
+            make_actions=DiscordActions, log=log.append, keeper_sleep=quick,
+        )
+        assert await pool.start([_spec("a1")], 1) == 1
+        monitor = pool.sessions["a1"].monitor
+        opened[0].closed = True  # the gateway dies by itself
+        await _until(lambda: len(opened) == 2 and pool.coordinator.alts == ["a1"])
+        assert monitor.macro_active is True
+        await pool.release_for_notifications()
+        assert opened[1].closed and not monitor.is_connected
+        # Leaving while an attempt is still hanging.
+        monitor.hang = True
+        pool.restore_for_notifications()
+        await _until(lambda: len(opened) == 3)
+        await asyncio.wait_for(pool.release_for_notifications(), 3)
+        assert opened[2].closed and len(opened) == 3
+        await pool.stop()
+
+    asyncio.run(go())
+
+
+def test_the_bridge_lets_a_late_alt_catch_up_at_the_batch_end(tmp_path):
+    from unittest.mock import AsyncMock, patch
+
+    import gui.bridge as gb
+    import macro.account_pool as ap
+    from macro.alt_ledger import AltLedger
+
+    t = _kept_pool(fail={"a2"})
+    bridge = gb.AppBridge()
+    bridge._alt_ledger = AltLedger(tmp_path / "ledger.json")
+    accounts = {a: SimpleNamespace(id=a, name=a, token=a) for a in ("a1", "a2")}
+    bridge._accounts = SimpleNamespace(accounts=[], find_account=accounts.get)
+    bridge._alts = SimpleNamespace(
+        sync=lambda _a: False, enabled_alt_ids=lambda _a: list(accounts),
+        get=lambda _acc: rules_for_tier("support"),
+    )
+    engine = SimpleNamespace(write_activity=lambda *_a, **_k: None, force_divorce_active=False, stop_requested=False)
+    bridge._engine = engine
+    daily: list[list[str]] = []
+
+    async def run_due(self, sessions=None):
+        chosen = self._pool.connected_sessions() if sessions is None else sessions
+        daily.append([s.account_id for s in chosen])
+
+    async def go():
+        with (
+            patch.object(ap, "AccountPool", lambda *_a, **_k: t.pool),
+            patch.object(bridge, "_refresh_alt_sheets"),
+            patch("macro.alt_daily.AltDaily.run_due", run_due),
+            patch("macro.alt_passing.AltPassing.batch_end", AsyncMock()),
+        ):
+            await bridge._start_alts("main", 1)
+            await engine.before_roll_batch()
+            assert daily == [["a1"]]
+            t.mons["a2"].fail = False
+            await _until(lambda: t.pool.sessions["a2"].connected)
+            bridge._macro_state.rolls_left = 3
+            await engine.alt_batch_end([])  # cut short by a claim: still rolling
+            assert daily == [["a1"]]
+            bridge._macro_state.rolls_left = 0
+            await engine.alt_batch_end([])
+            assert daily == [["a1"], ["a2"]]
+            await engine.alt_fd_settle()  # nobody on a first try: no wait
+            await bridge._stop_alts()
+            assert engine.alt_fd_settle is None
+
+    asyncio.run(go())

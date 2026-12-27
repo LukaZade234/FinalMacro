@@ -2776,7 +2776,9 @@ plays its own `$oh` / `$oc` / `$oq` / `$ot` (those ticked in Spheres ›
 Minigames) on its own connection, then does its once-a-day pass. Done is
 saved in the ledger, and the alt is not asked `$ohu` again until the next
 day: unlike the main, it gains no extra uses through the day. A run that
-never reached a decision is retried at the next session start. The alt
+never reached a decision is retried at the next session start. An alt whose
+connection wasn't up yet at the session start does these steps at the end of
+that batch instead. The alt
 plays while nothing else in the channel does, because the game runner takes
 the next board it sees.
 

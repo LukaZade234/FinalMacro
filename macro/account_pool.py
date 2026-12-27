@@ -15,6 +15,13 @@ Alt connections are narrow, like the temporary fetch connection: they feed
 their own waiter and nothing else. The main's monitor already records every
 roll for the Run feed and the logs; an alt seeing the same messages must not
 record them a second time.
+
+**Staying connected.** Each alt has a keeper task (:meth:`AccountPool._keep`)
+that connects it, notices when its gateway drops, and reconnects it with
+growing pauses until it is back. Nothing the main does waits for a keeper: an
+alt that isn't up is simply not in the turn order. One that comes up after the
+session's ``$tu`` round reads its own ``$tu`` before it may act, and its
+once-a-day steps wait for the end of the batch (:meth:`AccountPool.take_late`).
 """
 
 from __future__ import annotations
@@ -23,7 +30,7 @@ import asyncio
 import time
 import datetime as dt
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from macro.actions import is_harem_parse_result, is_ohu_parse_result
 from macro.alt_rules import AltRules, tier_of
@@ -37,8 +44,35 @@ from mudae.parsers.transfers import KIND_KAKERA, KIND_SPHERES
 from mudae.types import MessageKind
 from mudae.macro_activity import enter_macro_activity
 
-# The alts connect together; one that hasn't answered by then is left out.
+# One connection attempt.
 CONNECT_TIMEOUT_SEC = 45.0
+# How long ``start`` waits for the first attempts, so the usual "2/2 connected"
+# is known straight away. A slower alt goes on connecting by itself.
+START_WAIT_SEC = 10.0
+# The one place the main waits: the force-divorce farm decides about 3 s after
+# the hourly reconnect whether an alt can claim this cycle, just as the alts
+# are coming up. Judging without them would skip that hour's alt cycles.
+FARM_WAIT_SEC = 5.0
+# How often a keeper looks at its gateway, and how long a drop may last before
+# it steps in: discord.py resumes most drops itself within a moment.
+LINK_POLL_SEC = 1.0
+RESUME_GRACE_SEC = 3.0
+# Pauses between failed attempts; the last one repeats.
+RETRY_PAUSES_SEC = (10.0, 20.0, 40.0, 80.0, 120.0)
+# A connection shorter than this counts as another failed attempt, so one that
+# drops as soon as it is up is not reopened in a tight loop.
+STABLE_SEC = 60.0
+
+# ``AltSession.link``: the state of the alt's connection. Kept apart from
+# ``status`` (what the alt is doing), which every action saves and restores.
+LINK_OFF = "off"
+LINK_CONNECTING = "connecting"
+LINK_SYNCING = "reading $tu"
+LINK_UP = "up"
+LINK_DOWN = "offline"
+LINK_STANDBY = "standby"
+LINK_NO_TOKEN = "no token"
+LINK_REFUSED = "token refused"
 TU_REPLY_TIMEOUT_SEC = 12.0
 # Mudae answers $mmk= at once when there is a harem and stays silent when
 # there is none, so a quiet wait this long means "empty", not "lost".
@@ -70,8 +104,14 @@ class AltSession:
     monitor: Any = None
     actions: Any = None
     state: AccountState = field(default_factory=AccountState)
-    connected: bool = False
-    status: str = "off"
+    link: str = LINK_OFF
+    status: str = "watching"
+    # Came up after the session's $tu round: its start-of-day steps are still
+    # to be offered (``AccountPool.take_late``).
+    late: bool = False
+    keeper: asyncio.Task[None] | None = None
+    # Set once the first connection attempt has ended, either way.
+    first_try: asyncio.Event = field(default_factory=asyncio.Event)
     user_id: int | None = None
     # The alt's Discord *username*, as its own $tu opens with it. Transfer
     # prompts use the same name ("**lukijade**, do you really want to give …"),
@@ -100,6 +140,17 @@ class AltSession:
     def account_id(self) -> str:
         return self.spec.account_id
 
+    @property
+    def connected(self) -> bool:
+        """May act right now. False from the moment the gateway drops."""
+        return self.link == LINK_UP and bool(getattr(self.monitor, "is_connected", True))
+
+    @property
+    def link_text(self) -> str:
+        if self.connected:
+            return self.status
+        return LINK_DOWN if self.link == LINK_UP else self.link
+
     def names(self) -> list[str]:
         names = [self.mudae_name, *self.state.own_usernames]
         return [n for n in dict.fromkeys(names) if n]
@@ -113,7 +164,7 @@ class AltSession:
             "turn": turn,
             "tier": tier_of(self.spec.rules),
             "connected": self.connected,
-            "status": self.status,
+            "status": self.link_text,
             "claim_available": st.claim_available,
             "claim_cooldown_minutes": st.claim_cooldown_minutes,
             "power_percent": st.power_percent,
@@ -144,7 +195,12 @@ class AccountPool:
         make_actions: ActionsFactory,
         log: Callable[[str], None] | None = None,
         on_change: Callable[[], None] | None = None,
+        keeper_sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     ) -> None:
+        self._keeper_sleep = keeper_sleep
+        # The main's session has had its $tu round (``refresh_all``) and its
+        # batch isn't over: an alt coming up now reads its own $tu.
+        self._session_open = False
         self.coordinator = coordinator
         self._make_monitor = make_monitor
         self._make_actions = make_actions
@@ -162,23 +218,25 @@ class AccountPool:
     # ---- lifecycle -------------------------------------------------------
 
     async def start(self, specs: list[AltSpec], channel_id: int) -> int:
-        """Connect every alt in ``specs``; returns how many came up.
+        """Connect every alt in ``specs``; returns how many are up.
 
-        The turn order is ``specs``' order. An alt whose connection fails is
+        The turn order is ``specs``' order. An alt that isn't connected is
         left out of the order, so a trigger is never handed to an account that
-        cannot act on it.
+        cannot act on it; its keeper goes on trying.
         """
         for spec in specs:
             self.sessions[spec.account_id] = self._build(spec, channel_id)
-        await asyncio.gather(*(self._connect(s) for s in self.sessions.values()))
-        self._sync_order()
-        up = sum(1 for s in self.sessions.values() if s.connected)
+        sessions = list(self.sessions.values())
+        for session in sessions:
+            self._start_keeper(session)
+        await self.first_tries(START_WAIT_SEC)
+        up = sum(1 for s in sessions if s.connected)
         self._log(f"Alts: {up}/{len(specs)} connected")
         self._on_change()
         return up
 
     def _build(self, spec: AltSpec, channel_id: int) -> AltSession:
-        session = AltSession(spec=spec, status="connecting")
+        session = AltSession(spec=spec)
         holder: dict[str, Any] = {}
 
         def on_parsed(snapshot: Any, parsed: Any) -> None:
@@ -191,6 +249,8 @@ class AccountPool:
         # connection also sees the "$wa" it typed (and everyone else's) and
         # hangs it on whatever Mudae says next.
         enter_macro_activity(session.monitor)
+        # This pool reconnects it; its own sends and clicks only wait.
+        session.monitor.managed = True
         session.actions = self._make_actions(session.monitor)
         holder["actions"] = session.actions
         session.actions.set_lane(
@@ -200,31 +260,138 @@ class AccountPool:
         )
         return session
 
-    async def _connect(self, session: AltSession) -> None:
-        name = session.spec.name
+    # ---- keeping each alt connected --------------------------------------
+
+    def _start_keeper(self, session: AltSession) -> None:
+        if session.keeper is not None and not session.keeper.done():
+            return
         if not session.spec.token.strip():
-            session.status = "no token"
-            self._log(f"Alts: {name} has no token — left out")
+            session.link = LINK_NO_TOKEN
+            session.first_try.set()
+            self._log(f"Alts: {session.spec.name} has no token — left out")
             return
+        self._set_link(session, LINK_CONNECTING)
+        session.keeper = asyncio.get_running_loop().create_task(
+            self._keep(session), name=f"alt-keeper-{session.spec.name}"
+        )
+
+    async def _keep(self, session: AltSession) -> None:
+        """Connect one alt and keep it connected until cancelled."""
+        name = session.spec.name
+        fails = 0
+        down_since: float | None = None  # None: never up, and no failure logged yet
+        while True:
+            opened = await self._open(session)
+            if opened:
+                await self._came_up(session)
+                if down_since is not None:
+                    self._log(
+                        f"Alts: {name} is connected again "
+                        f"(offline {time.monotonic() - down_since:.0f}s)"
+                    )
+            session.first_try.set()
+            if opened:
+                up_at = time.monotonic()
+                await self._until_dropped(session)
+                down_since = time.monotonic()
+                self._set_link(session, LINK_DOWN)
+                self._log(f"Alts: {name} lost its connection — reconnecting")
+                if down_since - up_at >= STABLE_SEC:
+                    fails = 0
+                    continue
+            elif getattr(session.monitor, "login_refused", False):
+                self._set_link(session, LINK_REFUSED)
+                self._log(
+                    f"Alts: {name} — Discord refused its token. Fix it on Accounts, "
+                    "then turn Alts off and on"
+                )
+                return
+            else:
+                self._set_link(session, LINK_DOWN)
+                if down_since is None:
+                    down_since = time.monotonic()
+                if fails == 0:
+                    why = str(getattr(session.monitor, "last_transport_error", "") or "")
+                    self._log(
+                        f"Alts: {name} could not connect"
+                        + (f" ({why})" if why else "")
+                        + " — left out until it does"
+                    )
+            pause = RETRY_PAUSES_SEC[min(fails, len(RETRY_PAUSES_SEC) - 1)]
+            fails += 1
+            await self._keeper_sleep(pause)
+
+    async def _open(self, session: AltSession) -> bool:
+        """One attempt at a fresh gateway; True when it is ready."""
+        monitor = session.monitor
+        # A dropped client may still be alive and retrying: replace it.
+        connect = getattr(monitor, "force_reconnect", None) or monitor.start_background
+        ready = False
         try:
-            ready = await asyncio.wait_for(session.monitor.start_background(), CONNECT_TIMEOUT_SEC)
+            ready = bool(await asyncio.wait_for(connect(), CONNECT_TIMEOUT_SEC))
         except Exception as exc:  # noqa: BLE001 - one alt must not stop the others
-            ready = False
-            self._log(f"Alts: {name} could not connect ({exc})")
+            monitor.last_transport_error = f"{type(exc).__name__}: {exc}"
         if not ready:
-            session.status = "offline"
-            # A gateway still coming up must not linger unseen, and the next
-            # try has to start clean.
-            try:
-                await session.monitor.stop_background()
-            except Exception:  # noqa: BLE001
-                pass
-            return
-        session.connected = True
-        session.status = "watching"
+            # A gateway still coming up must not linger unseen.
+            await self._close(session)
+        return ready
+
+    async def _came_up(self, session: AltSession) -> None:
         session.user_id = session.monitor.get_own_user_id()
         session.state.own_usernames = list(session.monitor.get_own_usernames() or [])
         session.state.own_user_ids = [session.user_id] if session.user_id is not None else []
+        if self._session_open:
+            # It missed the session's $tu round, or things while it was away.
+            # Not in the turn order until it knows its claim and power.
+            session.late = True
+            self._set_link(session, LINK_SYNCING)
+            try:
+                # Its queue is left alone: an action cut short by the drop may
+                # still be waiting on a reply there.
+                await self._ask_tu(session, drain=False)
+            except Exception as exc:  # noqa: BLE001 - the keeper must go on
+                self._log(f"Alts: {session.spec.name} $tu failed ({exc})")
+        self._set_link(session, LINK_UP)
+
+    async def _until_dropped(self, session: AltSession) -> None:
+        """Returns once the gateway has been down for :data:`RESUME_GRACE_SEC`."""
+        down = 0.0
+        while True:
+            await self._keeper_sleep(LINK_POLL_SEC)
+            if getattr(session.monitor, "is_connected", True):
+                if down:
+                    self._on_change()
+                down = 0.0
+                continue
+            if not down:
+                self._on_change()  # the Run page shows it offline already
+            down += LINK_POLL_SEC
+            if down >= RESUME_GRACE_SEC:
+                return
+
+    def _set_link(self, session: AltSession, link: str) -> None:
+        session.link = link
+        self._sync_order()
+        self._on_change()
+
+    async def _close(self, session: AltSession) -> None:
+        try:
+            await session.monitor.stop_background()
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _shut(self, session: AltSession, link: str) -> None:
+        """Stop the keeper, then the gateway, whatever state it is in."""
+        keeper, session.keeper = session.keeper, None
+        while keeper is not None and not keeper.done():
+            # Asked again until it ends: closing a gateway swallows one cancel
+            # (``ChannelMonitor.stop_background``).
+            keeper.cancel()
+            await asyncio.wait({keeper}, timeout=0.5)
+        if session.link in (LINK_NO_TOKEN, LINK_REFUSED) and link == LINK_STANDBY:
+            return  # nothing to bring back next session
+        session.link = link
+        await self._close(session)
 
     async def own_gap(self, session: AltSession) -> None:
         """Wait until :data:`OWN_COMMAND_GAP_SEC` after this alt's last command."""
@@ -234,18 +401,12 @@ class AccountPool:
 
     def _sync_order(self) -> None:
         self.coordinator.set_alt_order(
-            acc for acc, s in self.sessions.items() if s.connected
+            acc for acc, s in self.sessions.items() if s.link == LINK_UP
         )
 
     async def stop(self) -> None:
-        for session in self.sessions.values():
-            if session.monitor is not None and session.connected:
-                try:
-                    await session.monitor.stop_background()
-                except Exception:  # noqa: BLE001
-                    pass
-            session.connected = False
-            session.status = "off"
+        self._session_open = False
+        await asyncio.gather(*(self._shut(s, LINK_OFF) for s in self.sessions.values()))
         self.coordinator.set_alt_order([])
         self.sessions.clear()
         self._on_change()
@@ -254,32 +415,61 @@ class AccountPool:
 
     async def release_for_notifications(self) -> None:
         """The main disconnected between sessions: the alts do too."""
-        for session in self.sessions.values():
-            if session.connected:
-                try:
-                    await session.monitor.stop_background()
-                except Exception:  # noqa: BLE001
-                    pass
-                session.connected = False
-                session.status = "standby"
+        self._session_open = False
+        await asyncio.gather(*(self._shut(s, LINK_STANDBY) for s in self.sessions.values()))
         self._sync_order()
         self._on_change()
 
-    async def restore_for_notifications(self) -> None:
-        """The main reconnected for its session: bring the alts back,
-        including one that could not connect last time."""
-        waiting = [
-            s for s in self.sessions.values() if not s.connected and s.status in ("standby", "offline")
+    def restore_for_notifications(self) -> None:
+        """The main reconnected for its session: bring the alts back.
+
+        Returns at once. The main starts its session whether or not they are
+        up; each joins in when its own connection is ready.
+        """
+        for session in self.sessions.values():
+            if session.link == LINK_STANDBY:
+                session.first_try.clear()
+                self._start_keeper(session)
+
+    async def first_tries(self, timeout: float) -> None:
+        """Wait, at most ``timeout``, for alts on their first attempt since
+        starting (or since standby). One that has failed or dropped is not
+        waited for, so this returns at once when there is nothing to expect."""
+        waits = [
+            asyncio.ensure_future(s.first_try.wait())
+            for s in self.sessions.values()
+            if s.link == LINK_CONNECTING and not s.first_try.is_set()
         ]
-        await asyncio.gather(*(self._connect(s) for s in waiting))
-        self._sync_order()
-        self._on_change()
+        if not waits:
+            return
+        try:
+            await asyncio.wait(waits, timeout=timeout)
+        finally:
+            for wait in waits:
+                wait.cancel()
+
+    # ---- the main's session ----------------------------------------------
+
+    def session_over(self) -> None:
+        """The batch ended: an alt coming up now waits for the next session."""
+        self._session_open = False
+
+    def take_late(self) -> list[AltSession]:
+        """Connected alts that came up after this session's ``$tu`` round."""
+        late = [s for s in self.connected_sessions() if s.late]
+        for session in late:
+            session.late = False
+        return late
 
     # ---- status ----------------------------------------------------------
 
     def connected_sessions(self) -> list[AltSession]:
         """Connected alts, in turn order."""
-        return [self.sessions[acc] for acc in self.coordinator.alts if acc in self.sessions]
+        return [
+            self.sessions[acc]
+            for acc in self.coordinator.alts
+            if acc in self.sessions and self.sessions[acc].connected
+        ]
 
     def notify(self) -> None:
         """Something on an alt changed that the Run page shows."""
@@ -294,7 +484,11 @@ class AccountPool:
         """``$tu`` for one alt, through the lane; True when it answered."""
         if not session.connected:
             return False
-        session.actions.drain_queue()
+        return await self._ask_tu(session)
+
+    async def _ask_tu(self, session: AltSession, *, drain: bool = True) -> bool:
+        if drain:
+            session.actions.drain_queue()
         await self.own_gap(session)
         await session.actions.send_command("tu", prefix=session.spec.config.prefix)
         session.last_command_at = time.monotonic()
@@ -310,8 +504,13 @@ class AccountPool:
         return True
 
     async def refresh_all(self) -> None:
-        """``$tu`` for every connected alt, one after another in turn order."""
+        """``$tu`` for every connected alt, one after another in turn order.
+
+        Opens the session: an alt that comes up from here on asks for itself.
+        """
+        self._session_open = True
         for session in self.connected_sessions():
+            session.late = False
             await self.refresh_status(session)
 
     def snapshot(self) -> list[dict[str, Any]]:

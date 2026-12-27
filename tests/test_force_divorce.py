@@ -1200,6 +1200,22 @@ def test_an_alt_with_a_claim_is_a_slot_for_the_divorce():
     assert actions.texts == ["y"]
 
 
+def test_the_farm_lets_alts_come_up_before_asking_whether_one_can_claim():
+    """They reconnect alongside the main; judging too soon skipped the alt cycle."""
+    actions = _FarmActions(harem=_harem_reply(), prompt=_prompt_reply(), result=_result_reply("success"))
+    engine, _, _ = _stored_engine(actions, claim_available=False)
+    engine._force_divorce.set_target("Lucy", day=_today())
+    _alt_hooks(engine)
+    up = {"yes": False}
+
+    async def settle():
+        up["yes"] = True
+
+    engine.alt_fd_ready = lambda: up["yes"]
+    engine.alt_fd_settle = settle
+    assert asyncio.run(engine._run_force_divorce_step()) is True
+
+
 def test_an_alt_claims_gives_it_back_and_the_main_divorces_again_on_its_own_slot():
     actions = _FarmActions(prompt=_prompt_reply(), result=_result_reply("success"))
     engine, state, stored = _stored_engine(actions, claim_available=True)

@@ -15,6 +15,9 @@ first after the app starts later in the day — is when it happens.
 
 A minigame run that never reached a decision (``$ohu`` unanswered, already
 running) leaves the day open, so the next session start tries again.
+
+An alt whose connection was not up yet at the session start gets its turn at
+the end of that batch instead, once the main has stopped rolling.
 """
 
 from __future__ import annotations
@@ -43,9 +46,10 @@ class AltDaily:
         self._passing = passing
         self._log = log or (lambda _t: None)
 
-    async def run_due(self) -> None:
-        """Every connected alt, in turn order: what is still due today."""
-        for session in list(self._pool.connected_sessions()):
+    async def run_due(self, sessions: list[Any] | None = None) -> None:
+        """What is still due today, in turn order: every connected alt, or
+        just ``sessions`` (those that connected after the session start)."""
+        for session in list(self._pool.connected_sessions() if sessions is None else sessions):
             if not session.spec.rules.enabled:
                 continue
             await self._minigames(session)
