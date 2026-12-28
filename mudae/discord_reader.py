@@ -131,8 +131,12 @@ class ChannelMonitor:
         self._recent_crosses: dict[int, None] = {}
         self._cross_waiters: dict[int, asyncio.Future[bool]] = {}
 
-    async def start_background(self) -> bool:
-        """Connect in a background task; return True when the gateway is ready."""
+    async def start_background(self, *, fail_fast: bool = False) -> bool:
+        """Connect in a background task; return True when the gateway is ready.
+
+        ``fail_fast`` reports a connect that already failed at once, for a
+        person waiting on the button."""
+        self.last_transport_error = ""
         if self._connect_task is not None and not self._connect_task.done():
             return await self.wait_ready(timeout=30.0)
         self._ready = asyncio.Event()
@@ -140,7 +144,9 @@ class ChannelMonitor:
         if self.login_refused:
             return False  # Discord said no to this token: asking again won't help
         self._connect_task = asyncio.create_task(self._run_connect(), name="discord-connect")
-        return await self._ready_or_failed(self._connect_task, timeout=30.0)
+        return await self._ready_or_failed(
+            self._connect_task, timeout=30.0, fail_fast=fail_fast or self.managed
+        )
 
     async def _run_connect(self) -> None:
         """:meth:`connect`, noticing when Discord turns the token away."""
@@ -158,11 +164,13 @@ class ChannelMonitor:
                     self.on_login_refused(token)
             raise
 
-    async def _ready_or_failed(self, connecting: asyncio.Task[None], *, timeout: float) -> bool:
+    async def _ready_or_failed(
+        self, connecting: asyncio.Task[None], *, timeout: float, fail_fast: bool
+    ) -> bool:
         """Wait for the gateway, but not for one that can't come up.
 
         A refused token answers at once. Any other failed connect does so only
-        for ``managed`` monitors: the main's retry counts were chosen around
+        for ``managed`` monitors and the Connect button: the main's retry counts were chosen around
         the full wait, so failing faster would make it give up sooner.
         """
         ready = asyncio.create_task(self._ready.wait())
@@ -175,7 +183,7 @@ class ChannelMonitor:
                 exc = connecting.exception()
                 if exc is not None:
                     self.last_transport_error = f"{type(exc).__name__}: {exc}"
-            if not (self._ready.is_set() or self.managed or self.login_refused):
+            if not (self._ready.is_set() or fail_fast or self.login_refused):
                 await asyncio.wait({ready}, timeout=max(0.0, deadline - time.monotonic()))
         finally:
             ready.cancel()

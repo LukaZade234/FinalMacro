@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -3612,6 +3613,23 @@ class AppBridge(QObject):
             self._on_connected(False)
         return ready
 
+    def _reader_thread(self) -> None:
+        """The connection thread. An error before its loop runs must not leave
+        the page on "Connecting…" for good."""
+        try:
+            self._reader_thread_main()
+        except Exception as exc:
+            logging.exception("Could not start the connection")
+            self._loop = None
+            self._report_connect_failure(f"{type(exc).__name__}: {exc}")
+            self._on_connected(False)
+            QMetaObject.invokeMethod(self, "_emit_session_active", Qt.ConnectionType.QueuedConnection)
+
+    def _report_connect_failure(self, reason: str) -> None:
+        text = f"Could not connect: {reason or 'Discord did not answer within 30 seconds'}"[:300]
+        self._on_status(text)
+        self._append_activity_log(f"{text} — press Connect to try again", severity="error")
+
     def _reader_thread_main(self) -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -3685,6 +3703,8 @@ class AppBridge(QObject):
                 channel_settings=channel_settings,
             )
 
+        failed: list[str] = []  # why the first connect did not come up
+
         async def runner() -> None:
             from macro.account_daily_runtime import AccountDailyRuntime
 
@@ -3709,7 +3729,7 @@ class AppBridge(QObject):
                 name="us-schedule",
             )
             try:
-                ready = await self._monitor.start_background()
+                ready = await self._monitor.start_background(fail_fast=True)
                 if ready:
                     self._macro_state.own_usernames = self._monitor.get_own_usernames()
                     own_id = self._monitor.get_own_user_id()
@@ -3720,9 +3740,11 @@ class AppBridge(QObject):
                     if self._alts_on:
                         await self._start_alts(resolved.account_id, channel_id)
                 else:
-                    if not self._monitor.login_refused:
-                        self._on_status("Connection timed out")
-                    self._on_connected(False)
+                    # End here, so the next press of Connect starts over: a
+                    # thread left waiting only ever answered "already connecting".
+                    if not (self._monitor.login_refused or self._stop_event.is_set()):
+                        failed.append(self._monitor.last_transport_error)
+                    self._stop_event.set()
                 await self._stop_event.wait()
                 await self._stop_alts()
                 if self._engine:
@@ -3793,6 +3815,8 @@ class AppBridge(QObject):
             self._on_notification_standby(False)
             if self._refused_run:
                 self._on_status(f"Discord refused {self._refused_run['name']}'s token")
+            elif failed:
+                self._report_connect_failure(failed[0])
             QMetaObject.invokeMethod(
                 self,
                 "_emit_session_active",
@@ -3830,7 +3854,7 @@ class AppBridge(QObject):
         self._set_connecting(True)
         self._set_status("Connecting…")
         self._thread = threading.Thread(
-            target=self._reader_thread_main,
+            target=self._reader_thread,
             name="channel-monitor",
             daemon=True,
         )
