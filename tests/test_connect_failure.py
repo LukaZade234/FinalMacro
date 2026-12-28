@@ -6,6 +6,7 @@ import asyncio
 import time
 from types import SimpleNamespace
 
+import discord
 import pytest
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
@@ -69,3 +70,16 @@ def test_an_error_before_the_connection_does_not_stay_on_connecting(bridge, monk
     monkeypatch.setattr(gb, "ChannelMonitor", broken)
     _press(bridge)
     assert not bridge.connecting and bridge.said[-1] == "Could not connect: RuntimeError: bad setup"
+
+
+@pytest.mark.parametrize(("uv", "command"), [("/usr/bin/uv", "uv pip install"), (None, "-m pip install")])
+def test_a_cloudflare_refusal_says_how_to_fix_it(bridge, monkeypatch, uv, command):
+    async def refused(self) -> None:
+        response = SimpleNamespace(status=403, status_code=403, reason="Forbidden")
+        raise discord.Forbidden(response, {"message": "internal network error", "code": 40333})
+
+    monkeypatch.setattr("mudae.discord_reader.shutil.which", lambda _name: uv)
+    monkeypatch.setattr(gb.ChannelMonitor, "connect", refused)
+    _press(bridge)
+    said = bridge.said[-1]
+    assert "Cloudflare refused" in said and command in said and said.endswith("-U curl-cffi")

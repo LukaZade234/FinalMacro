@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 import logging
+import shutil
 from collections.abc import Callable
 from typing import Any
 
@@ -68,6 +69,17 @@ def _is_listing_page(text: str) -> bool:
         or is_disablelist_message(text)
         or is_antidisablelist_message(text)
         or is_serverdisablelist_message(text)
+    )
+
+
+def connect_error_text(exc: BaseException) -> str:
+    """Why a connect failed, with the fix when it is a known one."""
+    if getattr(exc, "code", None) != 40333:
+        return f"{type(exc).__name__}: {exc}"
+    pip = "uv pip install --python .venv/bin/python" if shutil.which("uv") else ".venv/bin/python -m pip install"
+    return (
+        "Cloudflare refused the connection, usually because curl-cffi is outdated. "
+        f"Close the app and run in its folder: {pip} -U curl-cffi"
     )
 
 
@@ -182,7 +194,7 @@ class ChannelMonitor:
             if connecting.done() and not connecting.cancelled():
                 exc = connecting.exception()
                 if exc is not None:
-                    self.last_transport_error = f"{type(exc).__name__}: {exc}"
+                    self.last_transport_error = connect_error_text(exc)
             if not (self._ready.is_set() or fail_fast or self.login_refused):
                 await asyncio.wait({ready}, timeout=max(0.0, deadline - time.monotonic()))
         finally:
