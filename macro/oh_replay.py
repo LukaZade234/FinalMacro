@@ -18,7 +18,7 @@ Two things make ``$oh`` different from ``$oc`` / ``$oq``:
   fixed set of seeds and reports how many.
 * **An ``$oc`` spawn is invisible.** It renders as ``spU`` whether or not it
   has been unveiled, so it never leaves the face-down pool and can never be
-  targeted deliberately. See :data:`OC_GRANT_VALUE`.
+  targeted, only made likelier by clicking covered cells.
 
 Mechanics here are measured, not assumed. The logged ``$oh`` rows carry a
 per-click ``unveiled`` field (cell indices) written by an external
@@ -35,7 +35,7 @@ import statistics
 from typing import Any
 
 from macro.minigame_board import GRID_CELLS
-from macro.sphere_game import choose_oh_click
+from macro.sphere_game import OC_BOARD_SHARE, OC_GAME_SP, choose_oh_click, oh_click_value
 
 # Per-cell spawn rates as a share of all 25 cells (Colblitz, confirmed
 # against 96 logged boards / 2,317 revealed cells in 2026-08). The colour
@@ -78,20 +78,13 @@ OC_CELL = "oc"           # an $oc spawn; renders as spU forever
 
 DEFAULT_CLICKS_BUDGET = 5
 
-# Clicking an $oc spawn grants a whole extra $oc game, worth ~314 SP (the
-# logged average). It is nonetheless valued at **0 by default**, on purpose:
-# an $oc cell is indistinguishable from a face-down even after being
-# unveiled, so the only way to chase it is to stop claiming known value and
-# click hidden tiles. Priced at its true 314 SP, a policy search happily
-# buys that random drop with certain SP — the best schedule found at 10
-# initial reveals was "never take any revealed sphere", which is not a
-# strategy anyone should ship. Raise it only to quantify that effect, and
-# report both valuations when you do.
-OC_GRANT_VALUE = 0.0
-OC_GRANT_TRUE_SP = 314.2
+# Clicking an $oc spawn grants a whole extra $oc game. It reads face-down even
+# after being unveiled, so it cannot be aimed at, only made more likely by
+# clicking covered cells. Set to 0 to score the spheres alone.
+OC_GRANT_VALUE = OC_GAME_SP
 
-# Number of initially revealed cells, which is an upgradeable perk. Logged
-# accounts show 1-5, one shows 7 and one shows 10.
+# Number of initially revealed cells: 1 on a fresh account, up to 10 with
+# upgrades.
 DEFAULT_INITIAL_REVEALS = 3
 
 _SEEDS = tuple(range(8))
@@ -114,66 +107,42 @@ def cell_sp(kind: str) -> float:
     return OH_CELL_SP.get(kind, 0.0)
 
 
-# --- Frozen "before" baseline, for the bakeoff only -------------------------
-#
-# Reproduces the greedy exactly as it shipped before the value-ordering fix:
-# it ranked revealed spheres by the ordinal SPHERE_VALUE_RANK, which puts
-# dark (5) below light (6) and orange (7) even though dark pays ~104 SP
-# against orange's 90. Kept here so the bakeoff can A/B old against new;
-# production carries a single policy.
-
-_LEGACY_RANK = {"spB": 1, "spT": 2, "spG": 3, "spY": 4, "spD": 5, "spL": 6,
-                "spO": 7, "spR": 8, "sp": 8, "spW": 9}
+# --- The rule before 2026-12-28, for the bakeoff only -----------------------
 
 
-def _legacy_choose_oh_click(
+def _visible_first_oh_click(
     buttons: list[dict[str, Any]],
     *,
     clicks_spent: int = 0,
     clicks_budget: int = DEFAULT_CLICKS_BUDGET,
     rng: random.Random | None = None,
 ) -> dict[str, Any] | None:
-    chooser = rng or random
-    budget_left = clicks_spent < clicks_budget
-    free_purples: list[dict[str, Any]] = []
-    value_spheres: list[dict[str, Any]] = []
-    hidden: list[dict[str, Any]] = []
+    """Always the best revealed green or better, else a face-down cell.
 
-    for button in buttons:
-        if not button.get("custom_id") or button.get("disabled"):
-            continue
-        emoji = str(button.get("emoji") or "").strip()
-        if not emoji.startswith("sp"):
-            continue
-        if emoji == OH_FREE:
-            free_purples.append(button)
-        elif emoji == OH_HIDDEN:
-            if budget_left:
-                hidden.append(button)
-        elif emoji in OH_UNVEILS:
-            continue  # blue / teal skipped outright
-        elif budget_left:
-            value_spheres.append(button)
-
-    def key(button: dict[str, Any]) -> tuple[int, int]:
-        rank = _LEGACY_RANK.get(str(button.get("emoji") or "").strip(), 0)
-        index = int(str(button["custom_id"]).split("s")[1])
-        return rank, -index
-
-    if free_purples:
-        return max(free_purples, key=key)
-    if value_spheres:
-        return max(value_spheres, key=key)
-    if hidden:
-        return chooser.choice(hidden)
-    return None
+    It never hunted the hidden ``$oc``.
+    """
+    open_cells = [b for b in buttons if b.get("custom_id") and not b.get("disabled")]
+    free = [b for b in open_cells if b["emoji"] == OH_FREE]
+    if free:
+        return free[0]
+    if clicks_spent >= clicks_budget:
+        return None
+    hidden = [b for b in open_cells if b["emoji"] == OH_HIDDEN]
+    shown = [b for b in open_cells if b["emoji"] != OH_HIDDEN]
+    good = [b for b in shown if b["emoji"] not in OH_UNVEILS]
+    if good or (shown and not hidden):
+        return max(good or shown, key=lambda b: oh_click_value(b["emoji"]))
+    return (rng or random).choice(hidden) if hidden else None
 
 
 def generate_board(rng: random.Random) -> list[str]:
-    """A 25-cell board sampled from the measured spawn rates."""
-    kinds = list(OH_SPAWN_RATES)
+    """A 25-cell board from the measured rates; half of them hide one ``$oc``."""
+    kinds = [k for k in OH_SPAWN_RATES if k != OC_CELL]
     weights = [OH_SPAWN_RATES[k] for k in kinds]
-    return rng.choices(kinds, weights=weights, k=GRID_CELLS)
+    board = rng.choices(kinds, weights=weights, k=GRID_CELLS)
+    if rng.random() < OC_BOARD_SHARE:
+        board[rng.randrange(GRID_CELLS)] = OC_CELL
+    return board
 
 
 def _visible_emoji(kind: str, seen: bool) -> str:
@@ -196,11 +165,11 @@ def simulate_oh_board(
 
     ``revealed_cells`` pins which cells start face-up (a logged board knows
     this); otherwise ``initial_revealed`` are chosen at random. ``policy``
-    is ``"current"`` (the shipped chooser) or ``"legacy"`` (the frozen
-    pre-fix baseline above), for the bakeoff.
+    is ``"current"`` (the shipped chooser), or ``"visible_first"`` or ``"dp"``
+    for the bakeoff.
     """
-    if policy == "legacy":
-        chooser = _legacy_choose_oh_click
+    if policy == "visible_first":
+        chooser = _visible_first_oh_click
     elif policy == "dp":
         from macro.oh_solver import choose_oh_click_dp
 
@@ -229,6 +198,7 @@ def simulate_oh_board(
         ]
         choice = chooser(
             buttons, clicks_spent=spent, clicks_budget=budget, rng=rng,
+            **({"oc_found": oc_grants > 0} if chooser is choose_oh_click else {}),
         )
         if choice is None:
             break
@@ -353,8 +323,12 @@ def replay_logged_boards(
     *,
     seeds: tuple[int, ...] = _SEEDS,
     policy: str = "current",
+    initial_revealed: int | None = None,
 ) -> dict[str, Any]:
     """Replay every recoverable logged board, averaging over ``seeds``.
+
+    ``initial_revealed`` uncovers that many random cells instead of the ones the
+    log recorded, which most rows don't have.
 
     Unveil targets are random, so a single pass is noisy; the per-board
     figure is a mean over ``seeds`` and ``seeds`` is reported so a caller
@@ -362,7 +336,7 @@ def replay_logged_boards(
     """
     boards = load_logged_boards(path)
     per_board, counters = _score_boards(
-        boards, seeds=seeds, initial_revealed=None, policy=policy,
+        boards, seeds=seeds, initial_revealed=initial_revealed, policy=policy,
     )
     n = len(boards) or 1
     return {

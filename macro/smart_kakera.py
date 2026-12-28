@@ -53,11 +53,12 @@ CHAOS_FOLLOW_UP = 0.08
 _AT_PRICE = 0.03
 FREE_COLOUR = "kakeraP"
 
-# Rough share of each colour on a character without upgrades. An account's own
-# buttons take over as they come in, completely after ``_TRUST_BUTTONS``.
+# Share of each colour on a character without upgrades (docs/MUDAE_STATS.md; the
+# rest is purple, which is free). An account's own buttons take over as they come
+# in, completely after ``_TRUST_BUTTONS``.
 _STARTER_MIX = {
-    "kakera": 0.29, "kakeraT": 0.24, "kakeraG": 0.17, "kakeraY": 0.13, "kakeraO": 0.07,
-    "kakeraL": 0.05, "kakeraR": 0.025, "kakeraD": 0.012, "kakeraW": 0.008, "kakeraC": 0.005,
+    "kakera": 0.5518, "kakeraT": 0.2357, "kakeraG": 0.0786, "kakeraL": 0.0298, "kakeraY": 0.0175,
+    "kakeraC": 0.0147, "kakeraD": 0.0147, "kakeraO": 0.0140, "kakeraR": 0.0030, "kakeraW": 0.0005,
 }
 _STARTER_BUTTONS_PER_ROLL = 0.25
 _STARTER_HOURS = 8

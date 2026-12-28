@@ -62,6 +62,7 @@ Share the repo or a zip **without** your `data/` folder (tokens and logs stay lo
 | File | What it is |
 |------|------------|
 | [`docs/MUDAE_LOGIC.md`](docs/MUDAE_LOGIC.md) | How Mudae works, and how the macro uses each mechanic |
+| [`docs/MUDAE_STATS.md`](docs/MUDAE_STATS.md) | Measured rates: spheres, kakera colours, chaos rewards, minigame boards |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | File map, runtime flow, stores, Phase D |
 | [`docs/TODO.md`](docs/TODO.md) | Open work |
 | [`docs/archive/`](docs/archive/) | Reference mocks and superseded docs ([README](docs/archive/README.md)) |

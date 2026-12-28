@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from macro.sphere_game import (
     OhSphereGame,
     choose_oh_click,
+    face_down_value,
     grid_signature,
     is_free_oh_click,
     is_oh_game_over,
@@ -209,10 +210,28 @@ def test_choose_prefers_value_sphere_over_hidden():
     buttons[10]["emoji"] = "spY"  # yellow, clickable
     buttons[12]["emoji"] = "spT"  # teal, skip
     buttons[16]["emoji"] = "spB"  # blue, skip
-    choice = choose_oh_click(buttons, rng=random.Random(0))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(0))
     assert choice is not None
     assert choice["emoji"] == "spY"
     assert choice["custom_id"] == "cmd s10"
+
+
+def test_choose_keeps_good_spheres_for_the_last_clicks():
+    """They stay on the grid, so face-down cells go first while clicks remain."""
+    buttons = _grid_from({3: "spR", 11: "spO"})
+    picks = [
+        choose_oh_click(buttons, clicks_spent=n, rng=random.Random(0))["emoji"] for n in range(5)
+    ]
+    assert picks == ["spU", "spU", "spU", "spR", "spR"]
+
+
+def test_choose_hunts_the_oc_over_a_green_until_it_is_found():
+    """Few cells left covered: one of them is likely enough to hide the $oc."""
+    buttons = _grid_from({i: "spB" for i in range(14)} | {20: "spG"})
+    assert face_down_value(10) > 35 > face_down_value(10, oc_found=True)
+    hunt = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(0))
+    done = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(0), oc_found=True)
+    assert (hunt["emoji"], done["emoji"]) == ("spU", "spG")
 
 
 def test_choose_skips_blue_and_teal_clicks_hidden():
@@ -251,7 +270,7 @@ def test_choose_picks_highest_value_rank():
     buttons = [_btn(i, "spU") for i in range(25)]
     buttons[1]["emoji"] = "spG"  # green, rank 3
     buttons[2]["emoji"] = "spR"  # red, rank 8
-    choice = choose_oh_click(buttons, rng=random.Random(0))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(0))
     assert choice is not None
     assert choice["emoji"] == "spR"
 
@@ -260,7 +279,7 @@ def test_choose_prefers_rainbow_over_red():
     buttons = [_btn(i, "spU") for i in range(25)]
     buttons[1]["emoji"] = "spR"
     buttons[2]["emoji"] = "spW"
-    choice = choose_oh_click(buttons, rng=random.Random(0))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(0))
     assert choice is not None
     assert choice["emoji"] == "spW"
 
@@ -269,7 +288,7 @@ def test_choose_prefers_value_over_blue_when_both_revealed():
     buttons = [_btn(i, "spU") for i in range(25)]
     buttons[3]["emoji"] = "spB"  # skip
     buttons[7]["emoji"] = "spY"
-    choice = choose_oh_click(buttons, rng=random.Random(0))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(0))
     assert choice is not None
     assert choice["emoji"] == "spY"
 
@@ -464,7 +483,7 @@ def _grid_from(revealed: dict[int, str]) -> list[dict]:
 
 def test_choose_on_real_initial_grid_takes_the_highest_paying_sphere():
     buttons = _grid_from(_REAL_OPENING_LIGHT_OVER_YELLOW)
-    choice = choose_oh_click(buttons, rng=random.Random(1))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(1))
     assert choice is not None
     # Light (76) outranks yellow (55) and green (35); blue/teal are skipped.
     assert choice["emoji"] == "spL"
@@ -485,14 +504,14 @@ def test_choose_prefers_dark_over_orange():
     the orange. $oh now ranks by what a sphere actually pays.
     """
     buttons = _grid_from({3: "spO", 11: "spD"})
-    choice = choose_oh_click(buttons, rng=random.Random(1))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(1))
     assert choice is not None
     assert choice["emoji"] == "spD"
 
 
 def test_choose_still_prefers_orange_over_light():
     buttons = _grid_from({3: "spO", 11: "spL"})
-    choice = choose_oh_click(buttons, rng=random.Random(1))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(1))
     assert choice is not None
     assert choice["emoji"] == "spO"
 
@@ -526,7 +545,7 @@ def test_choose_prefers_yellow_over_green_when_both_revealed():
     buttons = [_btn(i, "spU") for i in range(25)]
     buttons[10]["emoji"] = "spY"
     buttons[15]["emoji"] = "spG"
-    choice = choose_oh_click(buttons, rng=random.Random(0))
+    choice = choose_oh_click(buttons, clicks_spent=4, rng=random.Random(0))
     assert choice is not None
     assert choice["emoji"] == "spY"
 

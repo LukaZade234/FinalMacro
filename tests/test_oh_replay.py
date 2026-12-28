@@ -28,6 +28,7 @@ from macro.oh_replay import (
     score_oh_trials,
     simulate_oh_board,
 )
+from macro.sphere_game import OC_GAME_SP
 
 _LOG = Path(__file__).resolve().parent.parent / "docs" / "minigames_to_use.jsonl"
 
@@ -111,12 +112,20 @@ def test_budget_is_respected():
     assert result["base_value"] == pytest.approx(3 * 35.0)
 
 
-def test_oc_grant_value_is_zero_by_default():
-    """Shipped default: an untargetable random drop is not counted."""
-    assert oh_replay.OC_GRANT_VALUE == 0.0
+def test_a_found_oc_counts_as_the_game_it_pays():
     truth = [OC_CELL] * 25
-    result = simulate_oh_board(truth, rng=random.Random(1), initial_revealed=10)
-    assert result["base_value"] == 0.0
+    result = simulate_oh_board(truth, rng=random.Random(1), initial_revealed=10, budget=1)
+    assert result["base_value"] == oh_replay.OC_GRANT_VALUE == OC_GAME_SP
+
+
+def test_going_for_the_oc_beats_taking_what_is_visible():
+    """The reason for the rule; about +19 SP a game with every upgrade."""
+    old, new = (
+        score_oh_trials(trials=6000, initial_revealed=10, policy=policy)
+        for policy in ("visible_first", "current")
+    )
+    assert new["avg_sp"] > old["avg_sp"] + 8
+    assert new["oc_grants_per_game"] > 1.5 * old["oc_grants_per_game"]
 
 
 # --- loading real boards ----------------------------------------------------
@@ -169,13 +178,15 @@ def test_real_logged_boards_are_recoverable():
     assert all(b["revealed_cells"] is not None for b in boards)
 
 
-def test_replaying_real_boards_lands_near_live_play():
+def test_replaying_real_boards_lands_near_live_play(monkeypatch):
     """Calibration: the simulator should score roughly what the macro did.
 
     Not exact — the replay re-rolls the random unveils — so this is a loose
-    band that would catch a broken model, not a regression detector.
+    band that would catch a broken model, not a regression detector. Those games
+    were played by the older rule, and their score leaves out the $oc.
     """
-    result = replay_logged_boards(_require_log(), seeds=(0, 1, 2, 3))
+    monkeypatch.setattr(oh_replay, "OC_GRANT_VALUE", 0.0)
+    result = replay_logged_boards(_require_log(), seeds=(0, 1, 2, 3), policy="visible_first")
     assert result["boards"] > 80
     assert result["avg_sp"] == pytest.approx(result["logged_avg_sp"], rel=0.15)
 

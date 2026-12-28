@@ -32,6 +32,7 @@ FinalMacro/
 ├── README.md
 ├── docs/
 │   ├── MUDAE_LOGIC.md          # game + how the macro uses it
+│   ├── MUDAE_STATS.md          # measured rates (Colblitz + our logs)
 │   ├── ARCHITECTURE.md         # this file
 │   ├── TODO.md                 # open work
 │   └── archive/                # reference mocks + superseded docs (see archive/README.md)
@@ -129,7 +130,7 @@ Statistics, Debug, Settings. (`Utilities` was absorbed into Advisor.) Boxed's `a
 | `minigame_daily.py` | Daily `$oh` / `$oc` / `$oq` / `$ot` skip |
 | `minigames.py` | `$ohu` then `$oh` / `$oc` / `$oq` / `$ot` |
 | `sphere_game.py` / `oc_game.py` / `oq_game.py` / `ot_game.py` | Individual minigames, all in `PLAYABLE_MINIGAMES` (play-all + after-refill auto-play). `$ot`'s Run-page button also still works for an on-demand single play. |
-| `oh_replay.py` | `$oh` simulator + replay of real logged boards (no solver yet; greedy lives in `sphere_game.py`) |
+| `oh_replay.py` | `$oh` simulator + replay of real logged boards (the rule itself lives in `sphere_game.py`) |
 | `oc_solver.py` / `oc_replay.py` | `$oc` geometric hunt + remaining-need-aware collect lookahead; replay of **real logged boards** (preferred) or calibrated synthetic ones |
 | `oq_solver.py` / `oq_worlds.py` / `oq_replay.py` | `$oq` MIXED hunt, auto-revealed red, 12,650-world replay |
 | `ot_solver.py` / `ot_replay.py` | `$ot` battleship: fleet inference by a **memoised counting DP** over 5,520 ship triples (never enumerating the millions of placements). Two-phase policy — hunt blues while **Extra Chance** holds the board open, then harvest-and-probe. Replay of the 27 real boards or generated ones. |
@@ -192,7 +193,7 @@ under test (`test_roll_cycle.py`, `test_parsers.py`, …).
 | `document_settings_commands.py` | Live `$settings` + read-only `$bonus` capture; skips 16 direct toggles unless `--include-toggles` (send+revert) |
 | `oq_bakeoff.py` | Replay MIXED vs entropy on every `$oq` world |
 | `oc_bakeoff.py` | A/B `$oc` policies. `--from-log` replays real logged boards and reports paired deltas with a t-statistic |
-| `oh_bakeoff.py` | Score `$oh`. `--from-log` replays real boards; `--reveals` sweeps the initial-reveal perk |
+| `oh_bakeoff.py` | Score `$oh`. `--from-log` replays real boards; `--reveals` sets how many cells start uncovered |
 | `perk9_bakeoff.py` | Score the perk-9 adaptive threshold vs static allow-lists. `--hazard-sweep` checks the learned-rate estimator across accounts unlike this one; `--from-logs` replays real logged days; `--with-us-burst` is the regression test for excluding `$us` rolls from the learned rate |
 | `merge_event_logs.py` | Union diverged `events.jsonl` copies after a Syncthing outage |
 

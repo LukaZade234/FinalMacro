@@ -7,6 +7,9 @@ Source of truth for button names and ranks is `mudae/constants.py` (and
 `gui/SphereAssets.qml` for artwork). If this doc and those files disagree,
 trust the code.
 
+Measured rates (sphere and kakera colours, chaos rewards, minigame boards) are in
+[`MUDAE_STATS.md`](MUDAE_STATS.md).
+
 ---
 
 ## What Mudae is
@@ -642,8 +645,9 @@ blue, teal, green, yellow, dark, light, orange, red, rainbow
 
 - Always take free purple.
 - Never click an already-revealed blue or teal.
-- Otherwise click the highest-value revealed paid sphere.
-- If nothing good is showing, click a random face-down (`spU`).
+- Click random face-down cells (`spU`), hoping for the hidden `$oc`, and keep the
+last clicks for the revealed spheres worth more. Details under
+[`$oh` — sphere spawn rates](#oh--sphere-spawn-rates).
 - The grid is **one message that Mudae edits** after every click — wait for
 the edit before the next move.
 
@@ -1642,53 +1646,43 @@ games the leftover unrevealed cells run at **2.13% per cell**, matching the
 teal exposes **1**, and the targets are **uniformly random, not adjacent**
 (586 logged unveil events: 26.8% land next to the clicked cell against
 24.0% expected by chance). Position therefore does not matter, which is
-what licenses a counts-based DP rather than a positional one. The greedy
+what licenses a counts-based DP rather than a positional one. The macro
 never clicks an already-revealed blue or teal, so it only ever triggers this
 via a face-down that turns out to be one.
 
-**`$oh` play is greedy, and it is now checked, not just assumed**
-(`macro/sphere_game.py:choose_oh_click`): take any revealed purple free,
-else the highest-**paying** revealed sphere, never blue/teal, else a random
-face-down — and, only once no face-down remains and clicks are still left,
-a revealed blue/teal rather than forfeiting the click. Ordering among
-revealed spheres is by real SP (`_OH_CLICK_VALUE`), not the ordinal
-`SPHERE_VALUE_RANK` — that rank puts dark below orange, but dark pays ~104
-against orange's 90. `SPHERE_VALUE_RANK` is shared with `$oc`/`$oq` and is
-left alone.
+**How the macro plays it** (`macro/sphere_game.py:choose_oh_click`, changed
+2026-12-28):
 
-`macro/oh_solver.py` backward-induces the exact expected value of "click a
-face-down" against "click a known revealed blue/teal" over
-`(clicks_left, blue_visible, teal_visible)` — the one decision on this board
-without a self-evidently dominant answer (a revealed purple is always free
-money; anything green or above already outpays a face-down click before its
-unveil bonus is even counted, so it is always taken on sight; see the
-solver's docstring for the full argument). **Result: a face-down click wins
-at every clicks-left level checked, 1 through 10** — it carries the same
-chance of resolving to blue or teal, and the same resulting unveil, plus a
-shot at every higher-value colour, so it strictly out-earns cashing in a
-known one. The shipped "never click a revealed blue/teal" rule was already
-optimal; the DP confirms it rather than replacing it, and 0 of the 94
-recoverable logged boards change under it (`scripts/oh_bakeoff.py
---from-log docs/minigames_to_use.jsonl`). The one real gap the DP did
-surface was an endgame bug: the old heuristic returned `None` (forfeiting
-the click) whenever no face-down remained even if a revealed blue/teal and
-budget both still did — fixed by falling back to the best revealed sphere,
-blue/teal included, only in that last-resort case.
+1. Take any revealed purple; it is free.
+2. A covered cell is worth about 24 SP plus its share of the hidden `$oc`: half
+   of all boards have one and its game pays 344.7 SP, so 12 more with 15 cells
+   covered. Once the `$oc` is found that share is gone.
+3. Count the revealed spheres worth more than that. While there are fewer of them
+   than clicks left, click a random covered cell. They stay on the grid, and a
+   blue or teal found first can unveil something better.
+4. Then take them, dearest first, by what they really pay (`_OH_CLICK_VALUE`;
+   dark's 104 beats orange's 90, unlike in `SPHERE_VALUE_RANK`).
+5. A revealed blue or teal is only clicked when nothing is covered any more.
+   `macro/oh_solver.py` shows a covered cell always beats them.
 
-There is now a simulator and replay harness (`macro/oh_replay.py`,
-`scripts/oh_bakeoff.py --from-log`) so any future policy can be scored, and
-a `policy="dp"` leg exercises the solver's chooser the same way. Replaying
-the 94 recoverable logged boards gives 156.5 SP against 153.4 in live play.
-Two cautions baked into it:
+Before that it took every revealed green or better first and never went for the
+`$oc`. Both rules on 158 real boards, with random starting cells and 100 plays
+each (`scripts/oh_bakeoff.py --from-log data/minigame_log.json`):
 
-* **The replay is stochastic** — unveil targets are random, so every board
-  is averaged over several seeds.
-* **An `$oc` spawn is invisible.** It renders as `spU` even after being
-  unveiled, so it never leaves the face-down pool and cannot be targeted.
-  Clicking one grants a whole extra `$oc` game (~314 SP), but the harness
-  values it at **0 by default**: priced at 314, a policy search will happily
-  stop claiming known spheres to farm a random drop it cannot actually aim
-  at. The bakeoff prints both valuations so no conclusion rests on it.
+| Uncovered at the start | Before | Now | `$oc` found |
+| --- | --- | --- | --- |
+| 1 (fresh account) | 182.9 | 186.1 | 10% → 12% |
+| 5 | 205.1 | 212.3 | 11% → 14% |
+| 7 | 215.2 | 225.4 | 12% → 17% |
+| 10 (every upgrade) | 231.8 | 251.6 (+19.8, t = 5.3) | 12% → 23% |
+
+The 24 is not sensitive: 16 to 38 all score within 3 SP of each other. Single
+games vary more than before, and the spheres alone pay a little less at 10.
+A bought upgrade uncovers one more cell at the start; the log line `grid ready`
+now says how many were.
+
+**An `$oc` spawn is invisible.** It renders as `spU` even after being unveiled,
+so it cannot be aimed at, only made likelier by clicking covered cells.
 
 **The `$oc` grant scales with the `$oh` multiplier.** An `$oh` played as
 `$oh 4` spends four uses and multiplies its rewards, the `$oc` grant
@@ -1700,11 +1694,6 @@ reads it with `oc_grants_from_content` / `new_oc_grants` and passes it to
 `classify_oh_click(oc_grants=…)`; play-all then adds it to the `$oc`
 budget. Counting the *lines* instead (what the macro did until this was
 found) banks one use out of four and silently drops the rest.
-
-**Headroom.** A prototype policy search over clicks-left thresholds beats
-the greedy by only **~1.5–2.5%**, and that margin is flat from 1 to 10
-initial reveals — buying the initial-reveal perk raises the score a lot
-(145 → 186 SP) but does not widen the gap a solver could exploit.
 
 ### `$oq` — the world model, validated
 
@@ -1895,10 +1884,11 @@ solver walked past rare ships. The weights are now the observed counts
 (L 13 / D 6 / R 4 / W 3); `tests/test_minigame_log_models.py` re-checks them
 against the log rather than pinning them.
 
-Two things this sample cannot yet settle. Seventeen of the twenty-seven
-boards carry exactly one rare, and that one is **light 14 times to dark 3** —
-far more lopsided than the weights predict, so the single-rare draw may follow
-a different rule from the multi-rare one. And `OT_CELL_SP`
+**The draw depends on the colour count** (settled 2026-12-27): a 6-colour board
+only ever has light or dark, never red or rainbow (0 of 95 here, 0 of 4,004 on
+Colblitz), while these weights give red and rainbow 27%. The real odds are in
+[`MUDAE_STATS.md`](MUDAE_STATS.md). Using them changed the play on 10 of 134
+real boards and not the score (−0.6 SP a game, t = −0.1). `OT_CELL_SP`
 still values light/dark at the `$oh` means (76 / 104), while the eight `$ot`
 light clicks logged so far resolved to 40–200 (mean ≈ 86) and the two darks to
 5 and 35. The per-click `resolved` lists are in `data/minigame_log.json`, so

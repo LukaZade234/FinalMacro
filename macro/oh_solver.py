@@ -1,5 +1,9 @@
 """Expected-value solver for the Mudae ``$oh`` sphere-grid minigame.
 
+It leaves out the hidden ``$oc``, so only its blue/teal answer is used: the
+"always take green or better" below no longer holds in play, where
+:func:`macro.sphere_game.choose_oh_click` prices the ``$oc`` in.
+
 Every cell is an independent draw from :data:`macro.oh_replay.OH_SPAWN_RATES`,
 and Colblitz's reveal mechanic is positionless (26.8% of unveils land next to
 the clicked cell against 24.0% expected by chance — see

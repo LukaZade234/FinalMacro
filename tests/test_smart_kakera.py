@@ -114,8 +114,11 @@ def test_new_account_starts_from_usual_colour_rates():
     s, st = smart(KakeraBonuses()), state(max_power=100)
     st.rolls_per_hour_net = 40
     assert s.plan(st, RULES).price > 0
-    assert takes(s.judge(roll("kakera", "kakeraW"), st, RULES)) == ["kakeraW"]
+    assert takes(s.judge(roll("kakera", "kakeraW"), st, RULES)) == ["kakeraW", "kakera"]
     assert s.status(st, RULES)["learning"]
+    low = state(power=40, max_power=100)  # no room for a blue any more
+    low.rolls_per_hour_net = 40
+    assert takes(s.judge(roll("kakera", "kakeraW"), low, RULES)) == ["kakeraW"]
 
 
 def test_own_rolls_take_over_within_the_first_hour():

@@ -20,8 +20,9 @@ Strategy (per the user's spec):
     * always take free purple (``spP``) when available;
     * never click an already-revealed blue (``spB``) or teal (``spT``) — they
       are worth so little that a face-down click is preferable;
-    * otherwise click the highest-value revealed paid sphere available;
-    * if no worthwhile revealed sphere remains, click a random face-down button.
+    * click random face-down buttons while a click is worth more there, counting
+      the chance of the hidden ``$oc``;
+    * keep the last clicks for the revealed spheres that are worth more.
 """
 
 from __future__ import annotations
@@ -84,9 +85,25 @@ _OH_CLICK_VALUE: dict[str, float] = {
 }
 
 
+# A face-down cell without the $oc: the average colour (about 20 SP) and a
+# little for what a blue or teal unveils. scripts/oh_bakeoff.py scores it.
+FACE_DOWN_SP = 24.0
+# Half of all boards hide one $oc (71,274 of 142,215 on Colblitz, 85 of our
+# 158), and a whole $oc game pays about this much. See docs/MUDAE_STATS.md.
+OC_BOARD_SHARE = 0.5
+OC_GAME_SP = 344.7
+
+
 def oh_click_value(emoji: str) -> float:
     """SP a revealed sphere pays if clicked now (dark/light at their means)."""
     return _OH_CLICK_VALUE.get(canonical_sphere_emoji(emoji), 0.0)
+
+
+def face_down_value(face_down: int, *, oc_found: bool = False) -> float:
+    """SP a click on one of ``face_down`` covered cells is worth on average."""
+    if oc_found or face_down <= 0:
+        return FACE_DOWN_SP
+    return FACE_DOWN_SP + OC_BOARD_SHARE * OC_GAME_SP / face_down
 
 
 def sphere_value_rank(emoji: str) -> int:
@@ -714,24 +731,24 @@ def choose_oh_click(
     clicks_spent: int = 0,
     clicks_budget: int = _DEFAULT_CLICKS_ALLOWED,
     rng: random.Random | None = None,
+    oc_found: bool = False,
 ) -> dict[str, Any] | None:
     """Pick the next button to click, or ``None`` when no legal move remains.
 
     Preference order:
         1. any revealed free purple (``spP``);
-        2. highest-value revealed paid sphere (never blue/teal — prefer ``spU``);
+        2. the best revealed spheres, once there are as many of them worth more
+           than a face-down cell as there are clicks left;
         3. a random face-down (``spU``) button — only while budget remains;
-        4. a revealed blue/teal, only once nothing above is available.
+        4. whatever is revealed, blue/teal included, when nothing is face-down.
 
-    Skipping blue/teal in favour of a face-down click is not a shortcut —
-    ``macro/oh_solver.py`` backward-induces the exact expected value of both
-    choices and a face-down click wins at every clicks-left level checked
-    (1–8): it carries the same chance of resolving to blue or teal (and
-    triggering the same unveil) plus a shot at every higher-value colour, so
-    it strictly out-earns taking a known blue/teal outright. Step 4 only
-    fires once that gamble is not on offer — a face-down click sitting
-    unavailable because none remain, not because a better one exists — and a
-    known blue/teal (10 / 20 SP) still beats spending the click on nothing.
+    A face-down cell is worth :data:`FACE_DOWN_SP` plus its share of the
+    ``$oc`` that half of all boards hide, which is often more than a green or
+    yellow. Good spheres wait until they are needed: they stay on the grid,
+    while a blue or teal found first can still unveil something better.
+
+    ``oc_found`` drops the ``$oc`` share, since a board never hides two.
+    Revealed blue/teal always lose to a face-down cell (``macro/oh_solver.py``).
     """
     chooser = rng or random
     budget_left = clicks_spent < clicks_budget
@@ -760,10 +777,13 @@ def choose_oh_click(
 
     if free_purples:
         return max(free_purples, key=lambda b: _button_sort_key(buttons, b))
+    if hidden:
+        bar = face_down_value(len(hidden), oc_found=oc_found)
+        better = [b for b in value_spheres if oh_click_value(_emoji(b)) > bar]
+        if len(better) < clicks_budget - clicks_spent:
+            return chooser.choice(hidden)
     if value_spheres:
         return max(value_spheres, key=lambda b: _button_sort_key(buttons, b))
-    if hidden:
-        return chooser.choice(hidden)
     if reveal_spheres:
         return max(reveal_spheres, key=lambda b: _button_sort_key(buttons, b))
     return None
@@ -845,7 +865,11 @@ class OhSphereGame:
             buttons = list(grid.buttons)
             clicks_budget = parse_clicks_allowed(grid.content)
             session_clicks: list[dict[str, Any]] = []
-            self._log(f"{label}: grid ready · {clicks_budget} paid clicks allowed")
+            uncovered = sum(e != SPHERE_HIDDEN_EMOJI for e in board_emojis(buttons))
+            self._log(
+                f"{label}: grid ready · {clicks_budget} paid clicks allowed"
+                f" · {uncovered} uncovered"
+            )
             await asyncio.sleep(FIRST_CLICK_DELAY_SEC)
             click_failures = 0
             last_refused = ""
@@ -856,6 +880,7 @@ class OhSphereGame:
                     clicks_spent=clicks_spent,
                     clicks_budget=clicks_budget,
                     rng=self._rng,
+                    oc_found=any(c.get("oc_bonus") for c in session_clicks),
                 )
                 if choice is None:
                     if clicks_spent < clicks_budget:
