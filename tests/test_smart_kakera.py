@@ -357,3 +357,28 @@ def test_perk8_day_is_not_marked_spent_while_clicks_remain():
     react.on_perk8_exhausted = lambda: spent.append(1)
     asyncio.run(react.react(message_id=1, fields=roll("kakeraW", perk8=True)))
     assert clicked == ["kakeraW"] and st.kakera_clicks_today == 4 and not spent
+
+
+def _day_of_rolls(history, day: int, rolls: int) -> None:
+    fields = {"buttons": [{"emoji": "kakeraR", "is_kakera": True}]}
+    for i in range(rolls):
+        history.record("a:1", fields, now=NOON + day * DAY + (i % 10) * HOUR)
+
+
+def test_a_short_test_day_does_not_count_as_a_normal_one():
+    history = KakeraHistory()
+    for day in range(-8, -4):
+        _day_of_rolls(history, day, 400)
+    before = history.window("a:1", NOON, days=4)
+    for day in range(-4, 0):
+        _day_of_rolls(history, day, 20)
+    after = history.window("a:1", NOON, days=4)
+    assert after.rolls / after.days == before.rolls / before.days
+
+
+def test_short_days_count_once_they_are_the_usual():
+    history = KakeraHistory()
+    _day_of_rolls(history, -9, 400)
+    for day in range(-8, 0):
+        _day_of_rolls(history, day, 20)
+    assert history.window("a:1", NOON, days=4).rolls <= 80

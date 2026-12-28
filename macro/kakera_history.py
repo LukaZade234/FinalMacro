@@ -20,6 +20,9 @@ from typing import Any, NamedTuple
 HOUR = 3600
 DAY = 86400
 KEEP_DAYS = 15
+# A day with less than this share of the usual rolls (the median kept day) was a
+# test run or an early stop, and says nothing about how much a real day needs.
+SHORT_DAY = 0.25
 _SAVE_EVERY_SEC = 60.0
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "kakera_history.json"
 _KEY_BANDS = (400, 200, 50, 0)
@@ -96,6 +99,7 @@ class Window:
     perk8_rolls: int  # characters that still had perk 8
     exposure: float  # rolls that could have shown one, weighted by the pool left
     by_hour: dict[int, float]  # hour of the UTC day -> average rolls
+    today: int  # rolls since the reset
     active: tuple[int, ...]  # hours (epoch / 3600) with rolls, oldest first
 
 
@@ -244,12 +248,21 @@ class KakeraHistory:
         """The last ``days`` days that had any rolls.
 
         Days without rolls are skipped, so coming back after a week away still
-        plans from how the account normally plays.
+        plans from how the account normally plays. So are unusually short ones,
+        until they are the usual.
         """
         with self._lock:
             hours = {h: r for h, r in self._data.get(key, {}).items() if h * HOUR <= now}
         today = int(now // DAY)
-        dates = sorted({h // 24 for h in hours if h // 24 != today}, reverse=True)[:days]
+        per_day: Counter[int] = Counter()
+        for h, r in hours.items():
+            per_day[h // 24] += r["r"]
+        rolled_today = per_day.pop(today, 0)
+        dates = sorted(per_day, reverse=True)
+        if dates:
+            usual = sorted(per_day.values())[len(per_day) // 2]
+            dates = [d for d in dates if per_day[d] >= SHORT_DAY * usual]
+        dates = dates[:days]
         # The hours before today's elapsed part count on the oldest day, so the
         # window is a whole number of days however late it is now.
         part = (now % DAY) / DAY
@@ -277,6 +290,7 @@ class KakeraHistory:
             perk8_rolls=sum(int(r["s"]) for r in chosen.values()),
             exposure=sum(float(r["x"]) for r in chosen.values()),
             by_hour={h: n / max(1.0, length) for h, n in by_hour.items()},
+            today=rolled_today,
             active=tuple(sorted(chosen)),
         )
 

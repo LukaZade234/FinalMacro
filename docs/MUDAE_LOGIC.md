@@ -2011,6 +2011,15 @@ while it is on. They stay saved.
 - **Perk-8 clicks** use a table like perk 9's: buttons still to come today (from
   `$ohu8`'s pool and the rolls normally made in the hours left) against clicks
   left. A button is clicked when it is worth more than saving the click.
+- **Which days count** (2026-12-28): days with under a quarter of the usual rolls
+  (the median day kept, of 15) are skipped, because after short test runs the
+  price came out too low and power went too cheaply. Replayed over 17 pairs of
+  full days after four short ones: 16.8-19.5M a day before, 21.5M after, the same as
+  with no short days. When an account really goes quiet, it earns about 12% less
+  until quiet days are the usual. A day already busier than the average raises
+  the forecast at once.
+- The price itself is right: scaled by 0.6-1.35 it earned less at every pace, and
+  planning 1-5 days ahead or from 2-7 days back made at most 3% difference.
 - The plan is remade every 30 minutes, and whenever the history has grown by a
   quarter. Until an account has shown 50 buttons, typical colour rates fill in.
 - Without `$bonus` nothing can be valued, so the colour lists are used. Without

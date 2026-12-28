@@ -291,6 +291,13 @@ class SmartKakera:
         days = max(window.days, 1 / 24)
         rolls_a_day = window.rolls / max(days, 1.0)
         scale, starter = 1 / max(days, 1.0), 0.0
+        if window.rolls:
+            # Already a busier day than the average: the coming ones count as such
+            # too, or power goes too cheaply until the average has caught up.
+            rest = sum(window.by_hour.get(hour, 0.0) * part for hour, part in iter_hours_left(now))
+            busier = max(1.0, (window.today + rest) / rolls_a_day)
+            rolls_a_day *= busier
+            scale *= busier
         if days < 1:
             # Not a full day yet: assume the rest of it goes like the start.
             hourly = max(1, int(getattr(state, "rolls_per_hour_net", None) or 10))
