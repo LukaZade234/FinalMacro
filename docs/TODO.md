@@ -23,7 +23,7 @@ The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$w
 - **First live session** (2026-12-27, 11:14): doubled chaos is blue (3 of 3), and paid clicks earned 3.45M against 3.77M predicted (25 clicks; one dark turned teal explains most of the gap). Compare a few days of logs before calling it better.
 - **Dark's consolation discount** (5-20% off that click, 12 logged in November-December) is not credited to the tracked power. About 2% power each time, and `$tu` corrects it.
 - **On heavy days it only ties** the best fixed list (red + rainbow, plus light, chaos and dark on perk 8): 27.1M against 27.2M a day on 2-12 November. Its lead comes from quieter days, where that list earns 35-40% less.
-- **Chaos's extras** are only partly counted: the free kakera it goes on to give (8% of its payout, 1,854 logged), not the rolls, spheres and power discounts.
+- **Chaos's extras** are only partly counted: the free kakera it goes on to give (8% of its payout, 1,854 logged). The bonus rolls were tested and make no difference (below); spheres and power discounts are left out.
 - Alts keep their colour lists for their own rolls.
 - ~~Presets › Kakera is crowded~~: rebuilt 2026-12-27 to `docs/mockups/kakera-page.html`, shared with the preset wizard.
 
@@ -56,7 +56,7 @@ Replay, as a share of an upper limit with hindsight (27 December bonuses, no pre
 
 - ~~**`$oh`: go for the hidden `$oc` more often**~~ — built 2026-12-28 (`MUDAE_LOGIC.md` › *`$oh`*): +19.8 SP a game on real boards with 10 cells uncovered. Check live that about 23% of games find the `$oc` (12% before).
 - ~~**New accounts, smart kakera**~~ — `_STARTER_MIX` uses the measured colour rates since 2026-12-28.
-- **Chaos extras in smart kakera:** the chances per tower level are known now, so the bonus rolls (about 3.6 a click at tower 75, before doubling) can be valued.
+- ~~**Chaos extras in smart kakera:** value the bonus rolls~~ — tested 2026-12-28, not built: no gain (-0.5% to +0.3%) in a replay where chaos clicks granted rolls at tower 75's odds. A roll is worth only 1.5-4.8k once its buttons' power is paid for, so 3.6 of them add 3-10% to a chaos, and that rarely changes which button wins. Counting a roll at 3 times that did not help, and at 8 times it lost up to 7%. `$forcedivorce` claims (about 8M each) are limited by claim resets, not rolls.
 - **Small corrections, little or no effect on play:** perk-9 dark is worth 117, not 104.5; `$oq` rainbow is 9.9%, not 12.5%; chaos base mean 919.8, not 911.
 - **`$ot`:** three fixes built 2026-12-28 (`MUDAE_LOGIC.md` › *Three fixes from Colblitz's solver*), +35 SP a game on real boards. What is left is their opening tables: about 25 SP a game on 6 and 7 colours, and about 100 on the rare 8-colour boards.
 
@@ -116,7 +116,9 @@ Do this order. Early waves make later ones cheaper; items in the same wave can r
 **Wave 5 — after one account is boringly reliable**
 
 - ~~App-only wishlist → `$bw` advisory~~ — both shipped. Never auto-send `$bw`; the page prints the command.
-- **Auto sphere / kakera investor** — spend stock into `$oh` / kakera invest without a manual click. Stock tracking and the `$ku` balance are in; **blocked on one captured invest exchange** (command syntax and reply).
+- **Auto investor** — spend stock without a manual click. Two separate sides (owner, 2026-12-28); **kakera first**:
+  - **Kakera**, in two parts: the kakera tower, and `$kl`. Automatic `$kl` is already in (preset › Expert › Kakera loots), so the open question there is how to split kakera between the two. Stock tracking and the `$ku` balance are in. **Needs from the owner:** one hand-typed tower purchase with Mudae's reply, and how much kakera to always keep.
+  - **Spheres**, later, in two parts: `$op` upgrades and `$shop`. Each has 10 options, so picking the most efficient upgrade route is the hard part.
 - **Phase D**.
 - **Daily report / session row / achievements** — daily report shipped (`Statistics › Report`); session row and achievements still open.
 - Split `bridge.py`, GUI polish. (Leftover regexes done.)
@@ -143,7 +145,7 @@ Do not change per-server claim / kakera / roll rules until a slice *uses* the pa
 
 - **Full daily autonomy** — one connect covers rolls, reacts, minigames, `$p`/`$daily`, and skips minigames already exhausted until refill. ~~Automatic `$kl`~~ done (`daily` / `hourly`, preset › Expert).
 - ~~**Save power for perk 8 refresh**~~ — `macro/perk8_power.py`, horizon `min(N hours, time until UTC midnight)`, default 4h. Purple stays free.
-- **Auto sphere / kakera investor** — spend stock into `$oh` / kakera invest without a manual click.
+- **Auto investor** — kakera first, spheres later; see Wave 5 above.
 - ~~**`$ot` solver + auto-play**~~ — in `PLAYABLE_MINIGAMES`, same as `$oh`/`$oc`/`$oq`; the **Play $ot** button stays for an on-demand single play.
 - ~~**`$us` control**~~ — drain / optional local schedule on the preset; session roll cap and window end are hard stops.
 - ~~**Humanized delays**~~ — opt-in roll jitter.
