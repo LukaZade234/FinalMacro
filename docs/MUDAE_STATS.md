@@ -58,6 +58,9 @@ number of colours, and **a 6-colour board never has red or rainbow**:
 
 Red with rainbow and no light or dark was never seen (1,389 seven-colour boards).
 
+**`$ot` placement:** teal, green, yellow, then the pairs, each at a random free
+spot (134 of our boards; every other order tried fits worse or no better).
+
 ### What the best known solvers earn
 
 Base SP per game, from
@@ -69,7 +72,7 @@ Ours is only roughly comparable: other boards, slightly different rules.
 | `$oh`, 1 / 5 / 7 / 10 cells uncovered at the start (a found `$oc` counts 344.7) | 178 / 200 / 212 / 236 | 186 / 212 / 225 / 252 (158 real boards) |
 | `$oc` | 344.7 | 335.8 (100 real boards) |
 | `$oq` | 356.3 | 344.8 |
-| `$ot`, 6 / 7 / 8 / 9 colours | 750 / 1030 / 1478 / 2212 | 710 / 924 / 1103 / – (95, 34 and 5 real boards) |
+| `$ot`, 6 / 7 / 8 / 9 colours | 750 / 1030 / 1478 / 2212 | about 725 / 1005 / 1380 / – on generated boards; 814 over 134 real ones |
 
 ## Kakera buttons
 

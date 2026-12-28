@@ -6,21 +6,15 @@ the Discord button dicts and drive the **real**
 shipped code rather than a copy of it.
 
 **Prefer** :func:`replay_known_boards` and :func:`replay_logged_boards` — real
-Mudae boards are ground truth. :func:`generate_board` exists for volume, and
-its two generators exist because we do not know which one Mudae is:
+Mudae boards are ground truth. :func:`generate_board` exists for volume:
 
-``uniform``
-    Every legal fleet placement equally likely. This is exactly what
-    :func:`macro.ot_solver.enumerate_ot` assumes, so a policy scored under it
-    is being graded by its own prior.
 ``sequential``
-    Place teal at a uniformly random legal spot, then green, then yellow, then
-    the dominoes one at a time, restarting on a dead end. Closer to how a bot
-    would actually build a board, and *not* uniform over outcomes.
-
-Report both. If the policy ranking flips between them, the ranking is a
-property of the prior rather than of the policy, and only real boards can
-break the tie.
+    Teal at a random legal spot, then green, then yellow, then the dominoes one
+    at a time, restarting on a dead end. This is how Mudae does it: the logged
+    boards fit it far better than ``uniform``
+    (:func:`macro.ot_solver.placement_weight`).
+``uniform``
+    Every legal placement equally likely. Kept to compare with older results.
 
 Unlike ``$oh`` this replay is **deterministic** — the solver takes no random
 choices and a board reveals the same cells every time — so a single pass per
@@ -41,8 +35,7 @@ from macro.ot_solver import (
     DEFAULT_PROBE_POLICY,
     EXTRA_CHANCE,
     OT_CELL_SP,
-    OT_RARE_WEIGHTS,
-    RARE_COLORS,
+    OT_RARE_SETS,
     RISK_PENALTY_SP,
     SEGMENTS,
     OtFleet,
@@ -344,15 +337,8 @@ def _paint(
     fill(green, "G")
     fill(yellow, "Y")
 
-    rares = list(RARE_COLORS)
-    weights = [OT_RARE_WEIGHTS[colour] for colour in rares]
-    chosen: list[str] = []
-    for _ in range(len(dominoes) - 1):
-        pick = rng.choices(rares, weights=weights, k=1)[0]
-        position = rares.index(pick)
-        rares.pop(position)
-        weights.pop(position)
-        chosen.append(pick)
+    sets = OT_RARE_SETS[len(dominoes) - 1]
+    chosen = list(rng.choices(list(sets), weights=list(sets.values()), k=1)[0])
     colours = ["O"] + chosen
     rng.shuffle(colours)
     for domino, colour in zip(dominoes, colours):
@@ -361,7 +347,7 @@ def _paint(
 
 
 def generate_board(
-    rng: random.Random, n_colors: int, *, generator: str = "uniform"
+    rng: random.Random, n_colors: int, *, generator: str = "sequential"
 ) -> str:
     """One random board with ``n_colors`` distinct colours."""
     fleet = fleet_for_colors(n_colors)
@@ -503,7 +489,7 @@ def score_ot_trials(
     *,
     trials: int = 200,
     n_colors: int | None = None,
-    generator: str = "uniform",
+    generator: str = "sequential",
     policy: str = DEFAULT_PROBE_POLICY,
     risk_penalty: float = RISK_PENALTY_SP,
     extra_chance: bool = EXTRA_CHANCE,

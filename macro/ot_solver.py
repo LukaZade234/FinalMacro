@@ -81,7 +81,6 @@ import math
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import combinations
 from typing import Any, Mapping
 
 from macro.minigame_board import GRID_CELLS, sphere_buttons
@@ -120,26 +119,15 @@ OT_CELL_SP: dict[str, float] = {
     "W": float(SPHERE_BASE_SP["spW"]),
 }
 
-# Relative chance of each rare being one of the board's length-2 ships, first
-# measured over 26 rare slots and re-checked at 41 (27 boards), which held:
-# observed L 48.8 / D 29.3 / R 14.6 / W 7.3 % against the 50.0 / 23.1 / 15.4 /
-# 11.5 % these weights predict — every colour inside Poisson noise.
-#
-# This used to be the Colblitz $oh per-cell *spawn* rates (L 2.96 / D 1.46 /
-# R 0.22 / W 0.04) on the assumption that ship rarity tracks sphere rarity. The
-# real boards say it does not, and not by a little: those weights predict 1.2
-# reds and 0.2 rainbows across 26 slots, where 4 and 3 actually turned up. The
-# effect on play is large, because rainbow is worth 500 — under the old prior an
-# unidentified length-2 cell on a 7-colour board was valued at ~92 SP against a
-# true ~208, so the solver systematically walked past rare ships.
-#
-# It is still a small sample and not evenly spread: 17 of the 27 boards carry
-# exactly one rare, and that one is light 14 times to dark 3 — a good deal more
-# lopsided than these weights predict, so the single-rare draw may follow a
-# different rule from the multi-rare one. Not enough boards to model that yet. Treat this as the best available measurement rather than a fitted
-# model, and re-derive it as boards accumulate — `scripts/ot_bakeoff.py` sweeps
-# it, and `tests/test_minigame_log_models.py` checks it against the live log.
-OT_RARE_WEIGHTS: dict[str, float] = {"L": 13.0, "D": 6.0, "R": 4.0, "W": 3.0}
+# Which rares join orange, by how many there are: boards seen on Colblitz (5,550)
+# plus our own 134, see docs/MUDAE_STATS.md. One rare is only ever light or dark.
+# Red with rainbow and neither light nor dark was never seen.
+OT_RARE_SETS: dict[int, dict[str, int]] = {
+    1: {"L": 2746, "D": 1353},
+    2: {"LD": 586, "LR": 420, "DR": 196, "LW": 139, "DW": 82},
+    3: {"LDR": 91, "LDW": 38, "LRW": 19, "DRW": 12},
+    4: {"LDRW": 1},
+}
 
 DEFAULT_CLICKS_BUDGET = 4
 # Extra Chance: a blue does not end the board until EXTRA_CHANCE_SHIP_HITS ship
@@ -280,6 +268,42 @@ def _packings(region: int, count: int, forced: int) -> int:
     return total
 
 
+def _packings_apart(region: int, count: int, forced: int, clashes: tuple[int, ...]) -> int:
+    """:func:`_packings` without the dominoes in ``clashes``.
+
+    Two neighbouring cells seen in different colours are two ships, but
+    ``forced`` alone would let one domino cover both.
+    """
+    if not clashes:
+        return _packings(region, count, forced)
+    first, rest = clashes[0], clashes[1:]
+    total = _packings_apart(region, count, forced, rest)
+    if count and first & region == first:
+        total -= _packings_apart(region & ~first, count - 1, forced & ~first, rest)
+    return total
+
+
+_PRIOR_SCALE = 10**15
+
+
+@lru_cache(maxsize=1 << 15)
+def placement_weight(teal: int, green: int, yellow: int, two_ships: int) -> int:
+    """How likely Mudae is to lay these three ships, per way to add the rest.
+
+    Mudae places teal, then green, then yellow, then the length-2 ships, each at
+    random among the spots still free, so boards are *not* equally likely. On
+    134 logged boards this order beats "all equally likely" by 12 nats (about
+    150,000 to 1). Treating the length-2 ships' own factor as the same for the
+    whole triple fits just as well as working it out. A whole number, so sums
+    stay exact and ``blue == 0`` keeps meaning certain.
+    """
+    used = teal | green
+    greens = sum(not s & teal for s in SEGMENTS[3])
+    yellows = sum(not s & used for s in SEGMENTS[3])
+    dominoes = sum(not s & (used | yellow) for s in _DOMINOES)
+    return _PRIOR_SCALE // (greens * yellows * max(1, dominoes) ** two_ships)
+
+
 # --- Fleet ------------------------------------------------------------------
 
 
@@ -391,32 +415,21 @@ def sample_fleet_placement(
 def expected_two_cell_sp(fleet: OtFleet, seen: set[str] | frozenset[str]) -> float:
     """Mean SP of a length-2 cell whose colour has not been revealed yet.
 
-    The board carries orange plus ``k - 1`` rares. Once some of those colours
-    are on the table the rest are drawn from what is left, weighted by
-    :data:`OT_RARE_WEIGHTS`. Same-length ships are interchangeable, so an
-    unidentified domino cell is worth the mean of the colours still unaccounted
-    for.
+    The board carries orange plus one of :data:`OT_RARE_SETS`. Same-length
+    ships are interchangeable, so an unidentified domino cell is worth the mean
+    of the colours still unaccounted for.
     """
-    seen_two = {colour for colour in seen if colour in TWO_CELL_COLORS}
-    remaining_rares = [colour for colour in RARE_COLORS if colour not in seen_two]
-    seen_rares = len([colour for colour in seen_two if colour != "O"])
-    needed = max(0, min(fleet.two_ships - 1 - seen_rares, len(remaining_rares)))
-    base = ["O"] if "O" not in seen_two else []
-
-    total_weight = 0.0
+    seen_rares = {colour for colour in seen if colour in RARE_COLORS}
+    base = [] if "O" in seen else ["O"]
+    total_weight = 0
     total_value = 0.0
-    for combo in combinations(remaining_rares, needed):
-        weight = 1.0
-        for colour in combo:
-            weight *= OT_RARE_WEIGHTS[colour]
-        colours = base + list(combo)
-        if not colours:
+    for rares, weight in OT_RARE_SETS.get(fleet.two_ships - 1, {}).items():
+        colours = base + [colour for colour in rares if colour not in seen_rares]
+        if not colours or not seen_rares <= set(rares):
             continue
         total_value += weight * sum(OT_CELL_SP[c] for c in colours) / len(colours)
         total_weight += weight
-    if not total_weight:
-        return OT_CELL_SP["O"]
-    return total_value / total_weight
+    return total_value / total_weight if total_weight else OT_CELL_SP["O"]
 
 
 # --- Observations -----------------------------------------------------------
@@ -474,7 +487,8 @@ class OtMarginals:
     """
 
     fleet: OtFleet
-    total: int
+    total: int  # weighted by how likely Mudae is to build each placement
+    placements: int  # how many there are
     blue: tuple[int, ...]
     teal: tuple[int, ...]
     green: tuple[int, ...]
@@ -563,6 +577,7 @@ def _empty_marginals(fleet: OtFleet) -> OtMarginals:
     return OtMarginals(
         fleet=fleet,
         total=0,
+        placements=0,
         blue=zeros,
         teal=zeros,
         green=zeros,
@@ -666,7 +681,14 @@ def _enumerate(fleet: OtFleet, observations: Mapping[int, str]) -> OtMarginals:
         for colour, length in FIXED_SHIPS
     }
 
+    clashes = tuple(
+        domino
+        for domino in _DOMINOES
+        if (domino & _mask_of(list(singles.values()))) == domino
+    )
+
     total = 0
+    placements = 0
     blue = [0] * GRID_CELLS
     teal = [0] * GRID_CELLS
     green = [0] * GRID_CELLS
@@ -687,9 +709,12 @@ def _enumerate(fleet: OtFleet, observations: Mapping[int, str]) -> OtMarginals:
                 if required_mask & ~free:
                     continue
                 region = free & ~required_mask
-                matches = _packings(region, count, forced)
-                if not matches:
+                ways = _packings_apart(region, count, forced, clashes)
+                if not ways:
                     continue
+                weight = placement_weight(teal_mask, green_mask, yellow_mask, fleet.two_ships)
+                placements += ways
+                matches = ways * weight
                 total += matches
 
                 for mask, counts in (
@@ -708,7 +733,7 @@ def _enumerate(fleet: OtFleet, observations: Mapping[int, str]) -> OtMarginals:
                 while rest:
                     bit = rest & -rest
                     cell = bit.bit_length() - 1
-                    uncovered = _packings(region & ~bit, count, forced)
+                    uncovered = weight * _packings_apart(region & ~bit, count, forced, clashes)
                     blue[cell] += uncovered
                     two[cell] += matches - uncovered
                     rest ^= bit
@@ -724,10 +749,10 @@ def _enumerate(fleet: OtFleet, observations: Mapping[int, str]) -> OtMarginals:
 
                 for colour, seen_cell in singles.items():
                     for domino in _DOMINOES_AT[seen_cell]:
-                        if domino & region != domino:
+                        if domino & region != domino or domino in clashes:
                             continue
-                        uses = _packings(
-                            region & ~domino, count - 1, forced & ~domino
+                        uses = weight * _packings_apart(
+                            region & ~domino, count - 1, forced & ~domino, clashes
                         )
                         if not uses:
                             continue
@@ -743,6 +768,7 @@ def _enumerate(fleet: OtFleet, observations: Mapping[int, str]) -> OtMarginals:
     return OtMarginals(
         fleet=fleet,
         total=total,
+        placements=placements,
         blue=tuple(blue),
         teal=tuple(teal),
         green=tuple(green),
@@ -838,6 +864,10 @@ LOOKAHEAD_TOP_K = 6
 # `lookahead` dead end in docs/TODO.md rather than an exception to it.
 HUNT_ENDGAME_POLICY = "risk"
 
+# With this few boards left, `hunt` works out the rest of the game exactly
+# (`macro/ot_endgame.py`) instead of scoring one click at a time.
+EXACT_PLACEMENTS = 300
+
 
 def blue_bonus_for(fleet: OtFleet) -> float:
     """The hunt's blue bonus for this board, 0 where it measured negative."""
@@ -932,6 +962,13 @@ def choose_ot_cell(
     certain = [cell for cell in hidden if marginals.is_certain_ship(cell)]
     certain_set = set(certain)
     uncertain = [cell for cell in hidden if cell not in certain_set]
+
+    if policy == "hunt" and extra_chance and marginals.placements <= EXACT_PLACEMENTS:
+        from macro.ot_endgame import best_cell
+
+        exact = best_cell(fleet, observations, blues_spent=blues_spent, ship_hits=ship_hits)
+        if exact in hidden:
+            return exact
 
     if policy == "hunt" and extra_chance_live(
         blues_spent, ship_hits, budget=fleet.clicks_budget, extra_chance=extra_chance
@@ -1072,7 +1109,7 @@ def solver_stats(
         extra_chance=extra_chance,
     )
     return {
-        "configurations": marginals.total,
+        "configurations": marginals.placements,
         "certain_ships": len(certain),
         "certain_sp": harvest_value(marginals, cells),
         "best_index": -1 if best is None else best,

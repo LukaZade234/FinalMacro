@@ -279,7 +279,7 @@ def test_ot_boards_are_reachable_by_the_enumerator():
     for cells in _ot_boards():
         fleet = fleet_for_colors(len(set(cells)))
         observations = {index: colour for index, colour in enumerate(cells)}
-        assert enumerate_ot(fleet, observations).total == 1, cells
+        assert enumerate_ot(fleet, observations).placements == 1, cells
 
 
 def test_ot_blue_cells_pay_the_same_ten_sp_as_everywhere_else():
@@ -360,31 +360,38 @@ def test_ot_extra_chance_decides_whether_the_fourth_blue_ends_the_game():
     assert checked, "no finished $ot games in the log"
 
 
-def test_ot_rare_ship_frequencies_still_match_the_shipped_weights():
-    """`OT_RARE_WEIGHTS` is measured, so the log is allowed to contradict it.
+def test_ot_rare_ships_still_match_the_shipped_sets():
+    """`OT_RARE_SETS` is measured, so the log is allowed to contradict it."""
+    from macro.ot_solver import OT_RARE_SETS, RARE_COLORS
 
-    It used to be the $oh per-cell spawn rates, which predicted 1.2 reds and
-    0.2 rainbows across the rare slots we had and were badly wrong on both.
-    This does not re-fit the numbers — 26 slots is far too few — it only fails
-    when a colour has drifted far enough that they should be re-derived.
-    """
-    from macro.ot_solver import OT_RARE_WEIGHTS, RARE_COLORS
-
-    seen: dict[str, int] = {colour: 0 for colour in RARE_COLORS}
+    seen: Counter[tuple[int, str]] = Counter()
     for cells in _ot_boards():
-        for colour in set(cells) & set(RARE_COLORS):
-            seen[colour] += 1
-    total = sum(seen.values())
-    if total < 20:
-        pytest.skip(f"only {total} rare ship slots logged so far")
+        rares = "".join(colour for colour in RARE_COLORS if colour in cells)
+        assert rares in OT_RARE_SETS[len(rares)], f"never seen before: {rares}"
+        seen[len(rares), rares] += 1
+    for size, sets in OT_RARE_SETS.items():
+        boards = sum(count for (n, _), count in seen.items() if n == size)
+        for rares, weight in sets.items():
+            expected = boards * weight / sum(sets.values())
+            allowed = max(3.0, 3.0 * expected**0.5)
+            assert abs(seen[size, rares] - expected) <= allowed, (size, rares)
 
-    weight_total = sum(OT_RARE_WEIGHTS.values())
-    for colour, count in seen.items():
-        expected = total * OT_RARE_WEIGHTS[colour] / weight_total
-        # Poisson-ish: 3 standard deviations, floored so a rare colour turning
-        # up twice when 0.5 was expected does not fail on its own.
-        allowed = max(3.0, 3.0 * (expected ** 0.5))
-        assert abs(count - expected) <= allowed, (
-            f"{colour}: {count} of {total} rare slots vs {expected:.1f} expected"
-            " — re-derive OT_RARE_WEIGHTS"
-        )
+
+def test_ot_boards_fit_mudaes_placement_order():
+    """Teal, green, yellow, then the pairs; not every layout equally likely."""
+    from math import log
+
+    from macro.ot_solver import enumerate_ot, fleet_for_colors, placement_weight
+
+    boards = _ot_boards()
+    if len(boards) < 100:
+        pytest.skip(f"only {len(boards)} boards")
+    gain = 0.0
+    for cells in boards:
+        fleet = fleet_for_colors(len(set(cells)))
+        ships = [sum(1 << i for i, c in enumerate(cells) if c == colour) for colour in "TGY"]
+        every = enumerate_ot(fleet, {})
+        gain += log(placement_weight(*ships, fleet.two_ships) * every.placements / every.total)
+    assert gain > 3
+
+

@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from macro.minigame_board import GRID_CELLS
+from macro.ot_endgame import possible_boards
 from macro.ot_replay import KNOWN_BOARDS, is_legal_board
 from macro.ot_solver import (
     BLUE,
@@ -83,7 +84,7 @@ def test_segment_tables_cover_every_straight_placement():
 @pytest.mark.parametrize("n_colors,expected", sorted(CONFIGURATIONS.items()))
 def test_enumeration_matches_the_brute_force_count(n_colors, expected):
     marginals = enumerate_ot(fleet_for_colors(n_colors), {})
-    assert marginals.total == expected
+    assert marginals.placements == expected
 
 
 @pytest.mark.parametrize("n_colors", sorted(CONFIGURATIONS))
@@ -122,7 +123,7 @@ def test_a_fully_revealed_board_leaves_exactly_one_configuration():
     board = KNOWN_BOARDS[0]["cells"]
     observations = {index: colour for index, colour in enumerate(board)}
     marginals = enumerate_ot(fleet_for_colors(len(set(board))), observations)
-    assert marginals.total == 1
+    assert marginals.placements == 1
 
 
 @pytest.mark.parametrize("entry", KNOWN_BOARDS, ids=lambda e: e["name"])
@@ -225,11 +226,8 @@ def test_parse_rejects_anything_that_is_not_an_ot_fleet(text):
 def test_more_colours_mean_a_more_valuable_unknown_ship():
     values = [expected_two_cell_sp(fleet_for_colors(n), set()) for n in (6, 7, 8, 9)]
     assert values == sorted(values)
-    # Was 90.9 while `OT_RARE_WEIGHTS` borrowed the $oh spawn rates. Those
-    # predicted 0.2 rainbow ships across the 26 rare slots of KNOWN_BOARDS,
-    # where 3 turned up, so an unidentified length-2 cell was worth far more
-    # than the solver thought.
-    assert values[0] == pytest.approx(116.4, abs=0.5)
+    # Orange with light or dark: a 6-colour board never has red or rainbow.
+    assert values[0] == pytest.approx((90 + 76 + 28 * 0.33) / 2, abs=0.5)
 
 
 def test_seeing_a_colour_removes_it_from_the_unknown_pool():
@@ -378,34 +376,31 @@ def test_solver_stats_describe_the_phase_and_the_pick():
     assert solver_stats(fleet, {}, policy="risk")["phase"] == "probe"
 
 
-def test_the_uniform_sampler_reproduces_the_exact_marginals():
-    """Sampling walks the same counting DP, so it must agree with it.
-
-    P(triple) is proportional to how many boards that triple admits, and the
-    dominoes are then drawn uniformly inside it — which makes every
-    configuration equally likely. If the two ever disagree, the ``uniform``
-    arm of the bakeoff is measuring a different game than the solver plays.
-    """
+def test_marginals_match_boards_built_in_mudaes_order():
+    """The odds are for teal, green, yellow, then the pairs, each placed at random."""
     import random
 
-    from macro.ot_solver import sample_fleet_placement
+    from macro.ot_replay import generate_board
 
-    fleet = fleet_for_colors(6)
-    exact = enumerate_ot(fleet, {})
+    exact = enumerate_ot(fleet_for_colors(6), {})
     rng = random.Random(4)
-    trials = 4000
+    trials = 6000
     empty = [0] * GRID_CELLS
     for _ in range(trials):
-        teal, green, yellow, dominoes = sample_fleet_placement(fleet, rng)
-        occupied = teal | green | yellow
-        for domino in dominoes:
-            occupied |= domino
-        assert occupied.bit_count() == fleet.ship_cells
-        for cell in range(GRID_CELLS):
-            if not occupied >> cell & 1:
-                empty[cell] += 1
+        for cell, colour in enumerate(generate_board(rng, 6, generator="sequential")):
+            empty[cell] += colour == BLUE
     for cell in range(GRID_CELLS):
-        assert empty[cell] / trials == pytest.approx(exact.p_blue(cell), abs=0.04)
+        assert empty[cell] / trials == pytest.approx(exact.p_blue(cell), abs=0.025)
+
+
+def test_neighbours_of_different_colours_are_two_ships():
+    """One domino used to be allowed to cover both, which hid certain ships."""
+    fleet = fleet_for_colors(6)
+    # Orange at 7 and light at 12 touch; everything else around 12 is blue.
+    seen = {7: "O", 12: "L", 11: BLUE, 13: BLUE}
+    marginals = enumerate_ot(fleet, seen)
+    assert marginals.is_certain_ship(17)
+    assert marginals.placements == len(possible_boards(fleet, seen))
 
 
 def test_the_shipped_probe_rule_is_the_one_that_was_measured():

@@ -1872,27 +1872,36 @@ and keeping the old policy changes *nothing* on these 16, because the old
 probe always reaches 5 hits before its 4th blue; it would have saved the
 10:45 board, which is not in the set precisely because it was abandoned.
 
-#### `OT_RARE_WEIGHTS` is measured, not borrowed
+#### Three fixes from Colblitz's solver (2026-12-28)
 
-The rare length-2 ship colours used to be weighted by the Colblitz `$oh`
-per-cell *spawn* rates (L 2.96 / D 1.46 / R 0.22 / W 0.04), on the assumption
-that ship rarity tracks sphere rarity. **It does not.** Across the 26 rare
-slots then available, those weights predict 1.2 reds and 0.2 rainbows
-where **4 and 3** turned up. Since rainbow pays 500, an unidentified length-2
-cell on a 7-colour board was valued at ~92 SP against a true ~208, and the
-solver walked past rare ships. The weights are now the observed counts
-(L 13 / D 6 / R 4 / W 3); `tests/test_minigame_log_models.py` re-checks them
-against the log rather than pinning them.
+On the 134 logged boards these took the average from 779 to **814 SP a game**
+(+35, t = 2.5), and +50 on generated 7-colour boards (t = 2.8). The table and
+figures above are from before.
 
-**The draw depends on the colour count** (settled 2026-12-27): a 6-colour board
-only ever has light or dark, never red or rainbow (0 of 95 here, 0 of 4,004 on
-Colblitz), while these weights give red and rainbow 27%. The real odds are in
-[`MUDAE_STATS.md`](MUDAE_STATS.md). Using them changed the play on 10 of 134
-real boards and not the score (−0.6 SP a game, t = −0.1). `OT_CELL_SP`
-still values light/dark at the `$oh` means (76 / 104), while the eight `$ot`
-light clicks logged so far resolved to 40–200 (mean ≈ 86) and the two darks to
-5 and 35. The per-click `resolved` lists are in `data/minigame_log.json`, so
-both become measurable as boards accumulate.
+1. **Impossible boards were counted.** Two touching cells of different colours
+   (orange beside light) could still be read as one ship. That hid certain ships
+   in 10 logged positions, and in 3 of them the solver clicked something else.
+2. **Boards are not equally likely.** Mudae places teal, then green, then yellow,
+   then the pairs, each at random among the spots still free. On the logged boards
+   that order beats "all equally likely" by 12 nats, about 150,000 to 1.
+   `placement_weight` applies it.
+3. **The end is played out exactly** (`macro/ot_endgame.py`), once 300 boards or
+   fewer are possible. Scoring one click at a time preferred a half-found orange
+   to a safer teal that opens three more free cells. In 15 of 111 games that
+   ended on a blue, a cell at least 5 points safer was there. If it takes more
+   than `NODE_BUDGET` positions, the one-click score decides as before.
+
+A certain ship always goes first once a blue can end the game. Before that (under
+5 ship hits) they are held back on purpose, and the log line says `hunt`.
+
+**Which rares** a board has depends on its colour count (`OT_RARE_SETS`, from
+[`MUDAE_STATS.md`](MUDAE_STATS.md)): with 6 colours only light or dark.
+
+**What Colblitz still does better:** the opening. It looks up the first clicks of
+6- and 7-colour games in large tables worked out beforehand, and uses trained
+weights after that; ours scores them with one formula. On boards built in Mudae's
+order ours earns about 725 / 1,005 / 1,380 on 6 / 7 / 8 colours, theirs
+750 / 1,030 / 1,478.
 
 #### What `$ot` actually pays
 
