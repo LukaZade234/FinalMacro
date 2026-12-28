@@ -99,6 +99,15 @@ class Window:
     active: tuple[int, ...]  # hours (epoch / 3600) with rolls, oldest first
 
 
+def _pool_row(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "r": int(raw["r"]),
+        "o": float(raw["o"]),
+        "h": {str(g): float(n) for g, n in raw["h"].items()},
+        "n": [str(name) for name in raw["n"]],
+    }
+
+
 class KakeraHistory:
     """Hourly counts per ``account:channel``, saved to one small file."""
 
@@ -117,7 +126,11 @@ class KakeraHistory:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             return {
                 str(key): {
-                    int(hour): {"r": int(row["r"]), "s": int(row["s"]), "x": float(row["x"]), "b": dict(row["b"])}
+                    int(hour): {
+                        "r": int(row["r"]), "s": int(row["s"]), "x": float(row["x"]), "b": dict(row["b"]),
+                        # Perk characters (`macro/perk_pool.py`); absent before 2026-12-28.
+                        **({"p": _pool_row(row["p"])} if row.get("p") else {}),
+                    }
                     for hour, row in hours.items()
                 }
                 for key, hours in raw.items()
@@ -152,6 +165,48 @@ class KakeraHistory:
             self._saved_at = stamp
             self.flush()
 
+    def record_pool(
+        self, key: str, name: str, *, hits: dict[str, float], other_open: float, now: float
+    ) -> None:
+        """Count a roll for `macro/perk_pool.py`: which group it hit, and whose
+        character it was. Goes with ``record``, which made the hour's row."""
+        with self._lock:
+            row = self._data.setdefault(key, {}).setdefault(
+                int(now // HOUR), {"r": 0, "s": 0, "x": 0.0, "b": {}}
+            )
+            part = row.setdefault("p", {"r": 0, "o": 0.0, "h": {}, "n": []})
+            part["r"] += 1
+            part["o"] = round(part["o"] + other_open, 3)
+            for group, share in hits.items():
+                part["h"][group] = round(part["h"].get(group, 0.0) + share, 6)
+            if name and name not in part["n"]:
+                part["n"].append(name)
+            self._dirty = True
+
+    def seen_today(self, key: str, now: float) -> set[str]:
+        """Perk characters rolled since the reset."""
+        start = int(now // DAY) * 24
+        with self._lock:
+            return {
+                name
+                for hour, row in self._data.get(key, {}).items()
+                if hour >= start
+                for name in row.get("p", {}).get("n", ())
+            }
+
+    def pool_totals(self, key: str, now: float, *, days: int) -> tuple[int, float, dict[str, float]]:
+        """Rolls, rolls that could show an unwished one, and hits per group over
+        today and the ``days`` days before it that had any."""
+        with self._lock:
+            rows = {h: r["p"] for h, r in self._data.get(key, {}).items() if r.get("p")}
+            today = int(now // DAY)
+            dates = {today, *sorted({h // 24 for h in rows if h // 24 != today}, reverse=True)[:days]}
+            chosen = [p for h, p in rows.items() if h // 24 in dates]
+            hits: Counter[str] = Counter()
+            for part in chosen:
+                hits.update(part["h"])
+            return sum(p["r"] for p in chosen), sum(p["o"] for p in chosen), dict(hits)
+
     def flush(self) -> None:
         if self._path is None or not self._dirty:
             return
@@ -167,6 +222,9 @@ class KakeraHistory:
             for hours in self._data.values():
                 for old in [h for h in hours if h < newest - KEEP_DAYS * 24]:
                     del hours[old]
+                for hour, row in hours.items():
+                    if hour // 24 < newest // 24 and row.get("p"):
+                        row["p"]["n"] = []  # only today's names are ever asked for
             text = json.dumps(self._data, separators=(",", ":"))
             self._dirty = False
         try:

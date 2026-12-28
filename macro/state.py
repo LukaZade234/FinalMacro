@@ -109,6 +109,9 @@ class AccountState:
     # (``macro.perk9_daily.learned_hazard``). ``None`` until enough regular
     # rolls have been seen, which keeps the estimate on the pool ceiling alone.
     perk9_hazard: float | None = None
+    # The run account's `macro.perk_pool.PerkPool`: which perk characters can
+    # still turn up. ``None`` (alts, tests) forecasts from the whole pool.
+    perk_pool: Any = field(default=None, repr=False, compare=False)
     # Spawn count at the last ``$ohu9`` sync, so spawns seen since then can be
     # subtracted from Mudae's ``pool - rolled`` between queries.
     perk9_spawns_at_sync: int = 0

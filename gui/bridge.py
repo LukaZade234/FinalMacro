@@ -287,6 +287,11 @@ class AppBridge(QObject):
             SmartKakera(self._kakera_history, self._smart_key, self._smart_bonuses)
             for _ in range(2)
         )
+        from macro.perk_pool import PerkPool
+
+        # Which perk-8/9 characters can still turn up, for the Run account.
+        self._perk_pool = PerkPool(self._kakera_history, self._smart_key, self._smart_wishes)
+        self._smart_kakera.pool = self._smart_kakera_preview.pool = self._perk_pool
         self._smart_status: tuple[float, dict[str, Any]] | None = None
         # The account and channel profile ``_macro_state`` was filled for.
         self._state_scope: tuple[str, str] = ("", "")
@@ -310,7 +315,7 @@ class AppBridge(QObject):
         self._sheet_askers = SheetAskers()
         self._scope_fetch_thread: threading.Thread | None = None
         self._apply_saved_settings(saved, initial=True)
-        self._macro_state = AccountState()
+        self._macro_state = AccountState(perk_pool=self._perk_pool)
         self._status = "Disconnected"
         self._connected = False
         self._connecting = False
@@ -1072,6 +1077,13 @@ class AppBridge(QObject):
         apply_sheet_caps(state, bonus=bonus, shop=shop)
         apply_timers_to_state(state, load_runtime_record(daily), settings=channel.settings)
         return state
+
+    def _smart_wishes(self) -> list[dict[str, Any]]:
+        """The Run account's saved ``$wl`` for the Run channel ([] if never fetched)."""
+        account_id, channel = self._smart_scope()
+        if not account_id or channel is None:
+            return []
+        return self._mudae_wishlists.get(account_id, channel.id).entries
 
     def _smart_bonuses(self) -> Any:
         """The Run account's bonuses at today's event and premium, or ``None``."""
@@ -3806,7 +3818,7 @@ class AppBridge(QObject):
         self._macro_config = resolved.macro_config
         self._run_preset_id = resolved.preset_id
         self._persist()
-        self._macro_state = AccountState()
+        self._macro_state = AccountState(perk_pool=self._perk_pool)
         self._session_started_at = datetime.now(timezone.utc)
         self._restore_known_run_state(
             resolved.account_id,

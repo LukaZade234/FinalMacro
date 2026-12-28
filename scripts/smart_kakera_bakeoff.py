@@ -8,6 +8,11 @@ is worth what ``macro/kakera_value.py`` says, from the account's stored sheets.
 Four paces are played, because a policy tuned for a heavy day can starve on a
 quiet one: every logged roll, at most 132 an hour, five hours a day, and three
 evening hours.
+
+``smart`` uses the saved wishlist to tell which perk-8 characters can still turn
+up; ``smart, whole pool`` counts all of them. That only matters when more
+characters have the perk than are wished: give Mudae's own pool size
+(``$ohu8``) with ``--pool``, and dates on which today's wishlist applied.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ if str(ROOT) not in sys.path:
 
 from macro.kakera_history import DAY, HOUR, KakeraHistory, kind_of
 from macro.kakera_value import KakeraBonuses
+from macro.perk_pool import PerkPool, _has_perk
 from macro.smart_kakera import FREE_COLOUR, SmartKakera, full_cost, value_of
 
 LINE = re.compile(r"\[(\d\d):(\d\d):(\d\d)\] (.*)")
@@ -35,6 +41,7 @@ PACES = {"all": None, "132/h": range(24), "5 h/day": (0, 9, 14, 20, 21), "evenin
 GOOD = {"kakeraR", "kakeraW", "kakeraL", "kakeraC"}
 POLICIES = {
     "smart": None,
+    "smart, whole pool": None,
     # (on ordinary rolls, on perk-8 clicks)
     "good only": (GOOD, GOOD | {"kakeraO", "kakeraD"}),
     "good + orange, dark": (GOOD | {"kakeraO", "kakeraD"},) * 2,
@@ -71,7 +78,7 @@ def read_log(path: str) -> list[dict]:
         elif current and current["name"] in text and text.startswith("[debug] kakera"):
             # Only perk-8 characters are judged with a list holding both.
             listed = re.search(r"filter \[([^\]]*)\]", text)
-            if listed and {"kakeraO", "kakeraD"} <= set(listed[1].split(",")):
+            if listed and {"kakeraO", "kakeraD"} <= set(listed[1].split(",")) or "perk-8 clicks" in text:
                 current["perk8"] = True
     return rolls
 
@@ -90,18 +97,20 @@ def paced(rolls: list[dict], pace: str) -> list[dict]:
 
 
 def replay(job: tuple) -> tuple[str, str, float, int, int]:
-    policy, pace, rolls, pool, bonuses, max_power, base_cost, dk_hours = job
+    policy, pace, rolls, pool, bonuses, max_power, base_cost, dk_hours, wishes, pool_size = job
     rolls = paced(rolls, pace)
     now = [rolls[0]["t"]]
     state = SimpleNamespace(
         power_percent=max_power, power_max_percent=max_power, power_tracked_at=0.0,
         kakera_base_cost=base_cost, dk_stock=1, dk_reset_at="", dk_next_minutes=0,
-        dk_cooldown_minutes=dk_hours * 60, perk8_click_max=40, perk8_roll_pool=len(pool),
+        dk_cooldown_minutes=dk_hours * 60, perk8_click_max=40, perk8_roll_pool=pool_size or len(pool),
         kakera_clicks_today=0, rolls_per_hour_net=None, rolls_left=None,
     )
     state.remaining_kakera_budget = lambda cap: max(0, cap - state.kakera_clicks_today)
     rules = SimpleNamespace(auto_use_dk=True, smart_never=[])
     smart = SmartKakera(KakeraHistory(), lambda: "x", lambda: bonuses, clock=lambda: now[0])
+    if policy == "smart":
+        smart.pool = PerkPool(smart.history, lambda: "x", lambda: wishes, clock=lambda: now[0])
     dk_at, day, seen = 0.0, None, set()
     total, unpaid, clicks8 = 0.0, 0, 0
     for roll in rolls:
@@ -116,13 +125,14 @@ def replay(job: tuple) -> tuple[str, str, float, int, int]:
         first = roll["name"] in pool and roll["name"] not in seen
         seen.add(roll["name"])
         fields = {
+            "character_name": roll["name"],
             "keys": [{"type": "chaos" if roll["chaos"] else "key", "level": roll["keys"]}],
             "starwish": roll["starwish"],
             "starwish_share": first and not roll["starwish"],
             "perk_8": first and state.kakera_clicks_today < 40,
             "buttons": [{"emoji": c, "is_kakera": True} for c in roll["colours"]],
         }
-        if policy == "smart":
+        if policy.startswith("smart"):
             smart.record(fields, state)
             verdicts = smart.judge(fields, state, rules)
             picks = [(v.kind, v.value, v.cost) for v in verdicts if v.take]
@@ -155,6 +165,7 @@ def main() -> None:
     parser.add_argument("account")
     parser.add_argument("--since", default="2026-11-01")
     parser.add_argument("--until", default="9999")
+    parser.add_argument("--pool", type=int, default=0)
     args = parser.parse_args()
     settings = json.loads((ROOT / "data/settings.json").read_text(encoding="utf8"))
     name = next(a["name"] for a in settings["accounts"] if a["id"] == args.account)
@@ -169,6 +180,7 @@ def main() -> None:
 
     caps = SimpleNamespace(power_percent=None)
     apply_sheet_caps(caps, bonus=bonus, shop=shop)
+    wishes = settings.get("mudae_wishlists", {}).get(f"{args.account}|{channel['id']}", {}).get("entries", [])
     files = sorted(
         str(p) for p in (ROOT / "data/session_logs").glob(f"*_{name}.log")
         if args.since <= p.name[:10] <= args.until and "minigames" not in p.name
@@ -177,11 +189,12 @@ def main() -> None:
         rolls = sorted((r for part in pool.map(read_log, files) for r in part), key=lambda r: r["t"])
         if not rolls:
             parser.error("no logged rolls between those dates")
-        names = {r["name"] for r in rolls if r["perk8"]}
+        # The logs name a perk-8 character only while clicks were left.
+        names = {r["name"] for r in rolls if r["perk8"]} | {w["name"] for w in wishes if _has_perk(w, 8)}
         print(f"{len(rolls):,} rolls, {len(names)} characters with perk 8")
         jobs = [
             (policy, pace, rolls, names, bonuses, caps.power_max_percent, caps.kakera_base_cost,
-             caps.dk_cooldown_minutes / 60)
+             caps.dk_cooldown_minutes / 60, wishes, args.pool)
             for policy in POLICIES for pace in PACES
         ]
         results = {(r[0], r[1]): r for r in pool.map(replay, jobs)}

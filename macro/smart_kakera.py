@@ -39,6 +39,7 @@ from macro.kakera_value import KakeraBonuses, RollContext, expected_value
 from macro.perk8_daily import PERK8_DAILY_CLICK_BUDGET
 from macro.perk8_power import snapshot_from_state
 from macro.perk9_threshold import forecast_spawns
+from macro.perk_pool import PerkPool
 from macro.reaction_power import REGEN_INTERVAL_SEC, kakera_base_cost_from_state, reaction_power_cost
 
 PLAN_DAYS = 3.0
@@ -208,6 +209,8 @@ class SmartKakera:
         self._key = key
         self._bonuses = bonuses
         self.clock = clock
+        # Which perk-8 characters can still turn up; None forecasts the whole pool.
+        self.pool: PerkPool | None = None
         self._plan: Plan | None = None
         self._plan_for: tuple[Any, ...] = ()
 
@@ -216,6 +219,7 @@ class SmartKakera:
     def record(self, fields: dict[str, Any], state: Any, *, colours: set[str] | None = None) -> None:
         """Count a roll. ``colours`` limits it to the buttons that may be clicked
         there ($us rolls): the others never ask for power."""
+        whole = fields
         if colours is not None:
             fields = {**fields, "buttons": [b for b in kakera_buttons(fields) if button_emoji(b) in colours]}
         now = self.clock()
@@ -225,6 +229,11 @@ class SmartKakera:
         if clicks > 0 and pool:
             left = max(0.0, 1 - self._perk8_seen(state, now) / int(pool))
         self.history.record(self._key(), fields, perk8_open=left, now=now)
+        if self.pool is not None:
+            clicks9 = int(getattr(state, "perk9_click_max", 0) or 0) - int(getattr(state, "perk9_clicks_today", 0) or 0)
+            self.pool.record(
+                whole, pool=pool or getattr(state, "perk9_roll_pool", None), open_=clicks > 0 or clicks9 > 0
+            )
 
     @property
     def ready(self) -> bool:
@@ -353,7 +362,12 @@ class SmartKakera:
         pool = getattr(state, "perk8_roll_pool", None)
         # 0.6: what the main's rolls showed; only until a few are counted.
         hazard = window.perk8_rolls / window.exposure if window.exposure >= 20 else 0.6
-        if pool:
+        outlook = self.pool and self.pool.outlook(
+            8, pool=pool, rolled=self._perk8_seen(state, now), rolls=rolls
+        )
+        if outlook:
+            left = outlook.left
+        elif pool:
             left = forecast_spawns(
                 pool=int(pool),
                 rolled=min(int(pool), self._perk8_seen(state, now)),

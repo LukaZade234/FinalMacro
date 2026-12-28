@@ -2212,6 +2212,34 @@ Frequencies are conditional on a button appearing, so they total 100% and one
 unit of `r` is one spawn, not one roll. A preset stores only the colours the
 user edited; the rest stay at these defaults. Set a colour to 0 to drop it.
 
+#### Unwished characters hardly turn up (`macro/perk_pool.py`, 2026-12-28)
+
+`$ohu8` and `$ohu9` count every character with the perk, wished or not. The owner
+has 169 with 117 wished (69 starwishes). Logged chance per roll of one given
+character, since the other 52 were unwished on 10 November:
+
+| | per 1,000 rolls |
+| --- | --- |
+| a starwish | about 12 |
+| another wish | about 2 |
+| an unwished one | next to none: 0-4 of the 52 seen a day, even at 7,000 rolls |
+
+So the forecast adds up the three groups, `left x (1 - e^(-rate x rolls))`, for
+perk 9 and for smart kakera's perk 8. The rates come from the account's own rolls
+(today and the last 4 days with any, in `data/kakera_history.json`), so rolling
+without wishes, or wishing different characters, corrects itself. Characters
+Mudae counted that the app did not see are taken off the likeliest groups.
+
+Groups come from the saved wishlist (Advisor), so fetch it again after changing
+wishes. Before 200 counted rolls, all unwished ones are left out and the pace
+below is used. With no saved wishlist, and for alts, the whole pool counts as below.
+
+Replayed on 10-12 November and 26-28 December with random sphere colours: 10 characters
+into a day with 110 still to come, the old forecast said 159 and this one 107.
+Perk-9 clicks used went from about 13.5 to 18.7 of 20, and SP up 20%. For perk 8
+the effect is small (0-2% more kakera), because there the price of power decides,
+not the clicks left.
+
 #### How many spawns are still coming (`r`)
 
 `$ohu9`'s `(Perk 9) Rolled today: 44/154` (`parse_perk9_rolled_pool`) gives a

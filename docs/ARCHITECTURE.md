@@ -126,6 +126,7 @@ Statistics, Debug, Settings. (`Utilities` was absorbed into Advisor.) Boxed's `a
 | `listing_capture.py` | The click-through loop for any paged Mudae listing (`$wl`, `$dld`, `$adl`, `$sdl` — up to 100 pages), and `capture_dm_listing` for a listing mailed as DMs (`$sdls`): the first part must carry the header, later parts are any Mudae DM with rows, ending at the header's count or after 30 s without a part |
 | `sphere_upgrades.py` | What the next ouroperk level is worth. Prices perk 9 only — value % from logged perk-9 income, the extra click from the perk-9 DP — and **abstains with a reason** on every perk the app cannot price |
 | `perk9_threshold.py` | Perk-9 adaptive click/skip EV + DP (opt-in `budget_aware`); forecasts spawns still to come from the learned rate, and forces the bar to 0 in the last hour before the reset |
+| `perk_pool.py` | How many perk-8/9 characters can still turn up today: starwishes, other wishes and unwished ones each at their own measured rate |
 | `perk9_runtime.py` | When to send `$ohu9`; local spawn/click tracking between syncs; measures the spawn rate across `$us`-free stretches of rolling |
 | `minigame_daily.py` | Daily `$oh` / `$oc` / `$oq` / `$ot` skip |
 | `minigames.py` | `$ohu` then `$oh` / `$oc` / `$oq` / `$ot` |

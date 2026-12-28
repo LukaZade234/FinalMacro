@@ -277,6 +277,27 @@ def forecast_spawns(*, pool: int, rolled: int, rolls_left: int, hazard: float) -
     return int(round(remaining * (1.0 - exp(-rate * rolls_n / pool_n))))
 
 
+def _rolls_left_today(state: Any, rolls_per_hour: int | None, now: Any) -> int:
+    rolls = round(int(rolls_per_hour or 0) * hours_until_reset(now))
+    return int(rolls) + max(0, int(getattr(state, "rolls_left", None) or 0))
+
+
+def pool_outlook(state: Any, *, rolls_per_hour: int | None = None, now: Any = None) -> Any:
+    """`macro.perk_pool.Outlook` for perk 9, or ``None`` without a saved wishlist."""
+    from macro.perk9_daily import rolled_today_estimate
+
+    perk_pool = getattr(state, "perk_pool", None)
+    if perk_pool is None:
+        return None
+    return perk_pool.outlook(
+        9,
+        pool=getattr(state, "perk9_roll_pool", None),
+        rolled=rolled_today_estimate(state),
+        # Without a roll rate the ceiling is all there is, as before.
+        rolls=_rolls_left_today(state, rolls_per_hour, now) if rolls_per_hour else 1e9,
+    )
+
+
 def estimate_opportunities_left(
     state: Any,
     *,
@@ -307,15 +328,19 @@ def estimate_opportunities_left(
     if pool is not None and rolled_now is not None:
         from_pool = max(0, int(pool) - rolled_now)
 
+    # Unwished characters count in Mudae's pool but hardly ever turn up.
+    outlook = pool_outlook(state, rolls_per_hour=rolls_per_hour, now=now)
+    if outlook is not None:
+        if outlook.measured:
+            return outlook.left
+        from_pool = outlook.ceiling
+        if pool is not None and rolled_now is not None:
+            pool = rolled_now + outlook.ceiling
+
     hazard = getattr(state, "perk9_hazard", None)
     from_rolls: int | None = None
     if rolls_per_hour and int(rolls_per_hour) > 0 and hazard and float(hazard) > 0:
-        rolls_left_today = int(
-            round(int(rolls_per_hour) * hours_until_reset(now))
-        )
-        rolls_now = getattr(state, "rolls_left", None)
-        if rolls_now is not None:
-            rolls_left_today += max(0, int(rolls_now))
+        rolls_left_today = _rolls_left_today(state, rolls_per_hour, now)
         if pool is not None and rolled_now is not None:
             from_rolls = forecast_spawns(
                 pool=int(pool),
@@ -407,6 +432,7 @@ def adaptive_status(state: Any, rules: Any = None, *, now: Any = None) -> dict[s
     spend_down = is_spend_down_window(now)
     pool = getattr(state, "perk9_roll_pool", None)
     rolled = getattr(state, "perk9_rolled_today", None)
+    outlook = pool_outlook(state, rolls_per_hour=getattr(state, "rolls_per_hour_net", None), now=now)
     hazard = getattr(state, "perk9_hazard", None)
     status: dict[str, Any] = {
         "enabled": True,
@@ -418,7 +444,9 @@ def adaptive_status(state: Any, rules: Any = None, *, now: Any = None) -> dict[s
         # The pool remainder the forecast sits under, so the panel can show why
         # "left today" is smaller than "rolled/pool" implies.
         "spawns_ceiling": (
-            max(0, int(pool) - int(rolled))
+            outlook.ceiling
+            if outlook is not None
+            else max(0, int(pool) - int(rolled))
             if pool is not None and rolled is not None
             else None
         ),
