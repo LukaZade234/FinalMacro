@@ -28,6 +28,7 @@ from PySide6.QtGui import QFont, QGuiApplication
 
 from gui.accounts import AccountStore
 from gui.bw_options_store import BwOptions, BwOptionsStore
+from gui.invest_options_store import InvestOptions, InvestOptionsStore
 from gui.mudae_settings_presets import MudaeSettingsPresetStore
 from gui.presets import PresetStore
 from gui.run_summary import build_run_summary
@@ -148,6 +149,8 @@ def profile_kind_from_parse(parsed: ParseResult) -> str | None:
         return "ov"
     if parsed.kind == MessageKind.LIMROUL:
         return "limroul"
+    if parsed.kind in (MessageKind.KAKERA_BADGES, MessageKind.KAKERA_TOWER, MessageKind.LOOT_PROFILE):
+        return parsed.kind.value
     if parsed.kind != MessageKind.COMMAND_RESPONSE:
         return None
     # ``parser_command`` is only stamped when it differs from what was typed, so
@@ -242,6 +245,7 @@ class AppBridge(QObject):
     listSendChanged = Signal()
     scopeFetchChanged = Signal()
     bwOptionsChanged = Signal()
+    investChanged = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -305,6 +309,7 @@ class AppBridge(QObject):
         self._list_send_request: dict[str, Any] = {}
         self._list_send_state: dict[str, Any] = {"running": False}
         self._bw_options = BwOptionsStore()
+        self._invest_options = InvestOptionsStore()
         # A scope fetch borrows the connection; while it holds it, sheets that
         # arrive belong to *its* account rather than the Run target's.
         self._scope_fetch_command: str = ""
@@ -1044,6 +1049,105 @@ class AppBridge(QObject):
             )
         return rows
 
+    # --- kakera investor (macro/invest.py) -------------------------------------
+
+    def _invest_situation(self, channel: Any, account_id: str) -> tuple[Any, dict[str, Any], list[str], str]:
+        """This pair's situation, its ``$lk`` fields, unread sheets and read time."""
+        from macro.invest import Situation
+
+        reads = {
+            kind: self._profiles.account_sheet(channel, kind, account_id=account_id)
+            for kind in ("k", "kt", "lk")
+        }
+        missing = [f"${kind}" for kind, read in reads.items() if not read.present]
+        # Every reply prints the balance; the newest one is the truth.
+        latest = max(
+            (r for r in reads.values() if r.present and r.fields.get("balance") is not None),
+            key=lambda r: r.read_at,
+            default=None,
+        )
+        balance = int(latest.fields["balance"]) if latest else 0
+        now = Situation.from_sheets(*(reads[kind].fields for kind in ("k", "kt", "lk")), balance)
+        # The oldest reading is how old the plan is.
+        read_at = min((r.read_at for r in reads.values() if r.present), default="")
+        return now, reads["lk"].fields, missing, read_at
+
+    def _note_invest_reading(self, discord_channel_id: int, account_id: str) -> None:
+        """Start measuring the split from the first reading that reaches it."""
+        from macro.invest import plan
+
+        found = self._profiles.find_channel_by_discord_id(discord_channel_id)
+        if not found or not account_id:
+            return
+        options = self._invest_options.get(account_id, found[1].id)
+        now, _, missing, _ = self._invest_situation(found[1], account_id)
+        if missing:
+            return
+        # A tower torn down since the split was set makes the old start useless.
+        torn_down = options.base_floors is not None and now.floors < options.base_floors
+        if (options.base_floors is None or torn_down) and plan(now, options.for_planner())["stage"] == 3:
+            options.base_floors, options.base_loots = now.floors, now.loots
+            self._invest_options.set(account_id, found[1].id, options)
+
+    @Slot(str, str, result=str)
+    def investJson(self, channel_profile_id: str, account_id: str) -> str:
+        """Advisor › Invest: what to buy now, for one account on one server."""
+        from macro import invest
+
+        found = self._profiles.find_channel_by_profile_id(channel_profile_id)
+        if not found or not account_id:
+            return json.dumps({"missing": [], "ready": False})
+        options = self._invest_options.get(account_id, channel_profile_id)
+        now, lk, missing, read_at = self._invest_situation(found[1], account_id)
+        if missing:
+            return json.dumps({"missing": missing, "ready": False})
+        chosen = options.for_planner()
+        return json.dumps(
+            {
+                "ready": True,
+                "missing": [],
+                "read_at": read_at,
+                "balance": now.balance,
+                "plan": invest.plan(now, chosen),
+                "stages": invest.STAGES,
+                "badges": invest.badge_rows(now),
+                "towers": now.towers,
+                "floors": len(now.built),
+                "tower": invest.tower_rows(now, chosen.order),
+                "notes": [] if chosen.order else invest.order_notes(now.towers + 1),
+                "loots": now.loots,
+                "loot_rows": invest.loot_rows(lk),
+                "options": {
+                    "keep": options.keep,
+                    "loot_price": options.loot_price,
+                    "split": chosen.split_for(now.towers),
+                    "order": options.order,
+                    "dear_floors": now.floors >= invest.DEAR_FLOOR,
+                },
+            }
+        )
+
+    @Slot(str, str, str)
+    def setInvestOptions(self, channel_profile_id: str, account_id: str, options_json: str) -> None:
+        """Change this pair's settings; a new split starts counting from now."""
+        found = self._profiles.find_channel_by_profile_id(channel_profile_id)
+        try:
+            patch = json.loads(options_json or "{}")
+        except ValueError:
+            return
+        if not found or not account_id or not isinstance(patch, dict):
+            return
+        before = self._invest_options.get(account_id, channel_profile_id)
+        allowed = {key: patch[key] for key in ("keep", "loot_price", "split", "order") if key in patch}
+        options = InvestOptions.from_dict({**before.to_dict(), **allowed})
+        if options.split != before.split:
+            now, _, missing, _ = self._invest_situation(found[1], account_id)
+            options.base_floors = None if missing else now.floors
+            options.base_loots = None if missing else now.loots
+        self._invest_options.set(account_id, channel_profile_id, options)
+        self._persist()
+        self.investChanged.emit()
+
     # --- smart kakera (macro/smart_kakera.py) ----------------------------------
 
     def _smart_scope(self) -> tuple[str, Any]:
@@ -1318,6 +1422,7 @@ class AppBridge(QObject):
         self._alts.load_from_settings(saved)
         self._alts.sync(self._accounts.accounts)
         self._bw_options.load_from_settings(saved)
+        self._invest_options.load_from_settings(saved)
         if not initial:
             self.wishlistChanged.emit()
         self._sync_sheet_main_account()
@@ -2260,6 +2365,7 @@ class AppBridge(QObject):
             mudae_lists=self._mudae_lists.to_settings_fragment(),
             alts=self._alts.to_settings_fragment(),
             bw_options=self._bw_options.to_settings_fragment(),
+            invest_options=self._invest_options.to_settings_fragment(),
             run_ui={
                 "minimize_to_tray": self._minimize_to_tray,
                 "allow_mudae_dms": self._allow_mudae_dms,
@@ -3083,10 +3189,10 @@ class AppBridge(QObject):
             if minutes is not None:
                 self._sync_daily_from_tu(int(minutes))
         if parsed.kind == MessageKind.COMMAND:
-            self._sheet_askers.observe(
-                str(parsed.fields.get("parser_command") or parsed.fields.get("command") or ""),
-                snapshot.author_id,
-            )
+            typed = str(parsed.fields.get("parser_command") or parsed.fields.get("command") or "")
+            # "$lk @someone" shows that player's sheet, so it is nobody of ours.
+            others = typed in ("k", "kt", "lk") and "<@" in (snapshot.content or "")
+            self._sheet_askers.observe(typed, -1 if others else snapshot.author_id)
         profile_kind = profile_kind_from_parse(parsed)
         sheet_account = self._sheet_account_id(profile_kind) if profile_kind else None
         if profile_kind and sheet_account is None:
@@ -3541,6 +3647,10 @@ class AppBridge(QObject):
             channel_name=data.get("channel_name"),
             account_id=str(data.get("account_id") or "") or self._run_account_id,
         )
+        if str(data.get("kind") or "") in {"k", "kt", "lk"}:
+            self._note_invest_reading(
+                int(data["discord_channel_id"]), str(data.get("account_id") or "") or self._run_account_id
+            )
         self._notify_config()
         self._persist()
         if str(data.get("kind") or "") in {"bonus", "shop", "ov"}:
@@ -6208,11 +6318,12 @@ class AppBridge(QObject):
                 "sheets": ("bonus", "shop", "ov"),
                 "checks": ("settings", "ov"),
                 "kakera": ("bonus", "shop", "settings"),
+                "invest": ("k", "kt", "lk"),
             }
             if command in sheet_sets:
                 kinds = sheet_sets[command]
                 missing = await self._fetch_sheet_set(actions, kinds)
-                name = "$bonus" if command == "bonus" else "Sheets"
+                name = {"bonus": "$bonus", "invest": "$k, $kt, $lk"}.get(command, "Sheets")
                 self._on_status(
                     f"{name} · {resolved.label}" + (f" · no reply to ${', $'.join(missing)}" if missing else "")
                 )

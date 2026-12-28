@@ -21,9 +21,9 @@ import time
 from typing import Callable, Mapping
 
 # The parser ids whose replies are sheets (``profile_kind_from_parse``).
-SHEET_COMMANDS = frozenset({"bonus", "shop", "ov", "limroul", "settings"})
+SHEET_COMMANDS = frozenset({"bonus", "shop", "ov", "limroul", "settings", "k", "kt", "lk"})
 # Sheets describing one player. ``$settings`` describes the server.
-ACCOUNT_SHEETS = frozenset({"bonus", "shop", "ov", "limroul"})
+ACCOUNT_SHEETS = SHEET_COMMANDS - {"settings"}
 # Mudae answers within seconds; a two-part ``$bonus`` arrives a moment apart.
 ASK_WINDOW_SEC = 20.0
 

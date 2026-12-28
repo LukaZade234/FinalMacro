@@ -47,6 +47,10 @@ class ChannelProfile:
     # blob to read back and nothing to infer.
     ov_by_account: dict[str, Any] = field(default_factory=dict)
     limroul_by_account: dict[str, Any] = field(default_factory=dict)
+    # What Advisor › Invest plans from: badges, tower and loot profile.
+    k_by_account: dict[str, Any] = field(default_factory=dict)
+    kt_by_account: dict[str, Any] = field(default_factory=dict)
+    lk_by_account: dict[str, Any] = field(default_factory=dict)
     settings_summary: str = ""
     bonus_summary: str = ""
     shop_summary: str = ""
@@ -69,6 +73,9 @@ class ChannelProfile:
             shop_by_account=clean_by_account(data.get("shop_by_account")),
             ov_by_account=clean_by_account(data.get("ov_by_account")),
             limroul_by_account=clean_by_account(data.get("limroul_by_account")),
+            k_by_account=clean_by_account(data.get("k_by_account")),
+            kt_by_account=clean_by_account(data.get("kt_by_account")),
+            lk_by_account=clean_by_account(data.get("lk_by_account")),
             settings_summary=str(data.get("settings_summary") or ""),
             bonus_summary=str(data.get("bonus_summary") or ""),
             shop_summary=str(data.get("shop_summary") or ""),
@@ -382,7 +389,7 @@ class ServerProfileStore:
             channel.settings = dict(fields)
             if summary:
                 channel.settings_summary = summary
-        elif kind in ("ov", "limroul"):
+        elif kind in ("ov", "limroul", "k", "kt", "lk"):
             # No pre-split slot to fall back on, so a sheet with no account to
             # credit is dropped rather than filed under a guess.
             owner = str(account_id or "").strip() or self.main_account_id

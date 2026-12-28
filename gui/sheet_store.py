@@ -50,7 +50,7 @@ from typing import Any
 from mudae.clock import utc_now
 
 # ``$settings`` is not here on purpose — see the module docstring.
-ACCOUNT_SHEET_KINDS = ("bonus", "shop", "ov", "limroul")
+ACCOUNT_SHEET_KINDS = ("bonus", "shop", "ov", "limroul", "k", "kt", "lk")
 
 
 def by_account_field(kind: str) -> str:

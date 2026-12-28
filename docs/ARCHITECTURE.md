@@ -32,6 +32,7 @@ FinalMacro/
 ├── README.md
 ├── docs/
 │   ├── MUDAE_LOGIC.md          # game + how the macro uses it
+│   ├── KAKERA_INVESTING.md     # what to spend kakera on: costs, levels, order
 │   ├── MUDAE_STATS.md          # measured rates (Colblitz + our logs)
 │   ├── ARCHITECTURE.md         # this file
 │   ├── TODO.md                 # open work
@@ -107,6 +108,7 @@ Statistics, Debug, Settings. (`Utilities` was absorbed into Advisor.) Boxed's `a
 | `claim_window.py` | Final-hour test (claim reset == rolls reset) |
 | `force_divorce.py` | The force-divorce farm's policy, with no I/O: which character is the target, and whether it may be divorced yet. Holds the two invariants the method turns on — a claim slot must be **in hand before** the divorce (an unowned top character is exposed to everyone), and nothing but the target is claimed all day. `allows_claim` is the gate `PostRollHandler` takes, which covers every claim path including the chaos wish spawn |
 | `kakera_value.py` | What a kakera button should pay, from `$bonus` / `$shop` / `$settings`: the formula step by step, the event rate read off a purple payout, and logged clicks against their own situation. Feeds Advisor › Kakera (`kakeraValuesJson`, `KakeraValueView.qml`); no click rule uses it yet. The reactor notes each roll in `mudae/click_situation.py` and the bridge stores it on the payout |
+| `invest.py` | What to spend kakera on next: badges, three towers, the reset, then tower and loots by a split, from the stored `$k` / `$kt` / `$lk` (`mudae/parsers/invest.py`). Spending under a split is the difference between the readings now and those when it was set, so hand-typed purchases count. Feeds Advisor › Invest (`investJson`, `InvestView.qml`), which only shows commands to copy. Icons: `gui/assets/invest/` |
 | `smart_kakera.py` / `kakera_history.py` | Smart kakera: a price per 1% power from the next three days' likely buttons, and a perk-9-style table for the day's perk-8 clicks. The history is hourly counts per account and channel in `data/kakera_history.json`, recorded whether or not a preset uses it. `KakeraReactionRules.in_force()` is what remains of the rules while it is on. Its controls are `gui/components/KakeraRulesPanel.qml`: smart (`SmartKakeraPanel`) or own colours (`OwnKakeraPanel`), used by Presets and the wizard. |
 | `rt_manager.py` / `dk_manager.py` / `reaction_power.py` | `$rt`, `$dk`, power bar |
 | `sheet_caps.py` | Run-channel `$bonus` power max + kakera click cost, `$shop` perk 9 cap |
@@ -272,6 +274,7 @@ All of this is one file: `data/settings.json` (never commit it).
 | Binding | `targets[]` | `{ account_id, channel_profile_id, preset_id }` |
 | Wishlist | `wishlist` | App-only character/series names the macro claims on sight: `global` flag, the global lists, and `scopes{}` keyed `account_id|channel_profile_id` |
 | Captured `$wl` | `mudae_wishlists` | Mudae's own wishlist per `account_id\|channel_profile_id`: sizes, and each character's spheres, perk-1 spawn bonus and ouroperk roster |
+| Invest settings | `invest_options` | Per `account_id\|channel_profile_id`: kakera to keep, loot price, tower share, floor order, and the floors and loots the share is counted from (`gui/invest_options_store.py`) |
 | `$bw` inputs | `bw_options` | Per `account_id\|channel_profile_id`: base pool, `$persrare` rerolls, claimed-character count, slash toggle, focus character — the sweep's inputs that no Mudae sheet answers (`gui/bw_options_store.py`) |
 
 Resolution for a run: `gui/run_target.py` → `resolve_run_target()`. For a

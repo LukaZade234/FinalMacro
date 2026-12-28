@@ -21,6 +21,7 @@ Item {
         { label: "$bw", component: bwSection },
         { label: "Key EV", component: keySection },
         { label: "Kakera", component: kakeraSection },
+        { label: "Invest", component: investSection },
         { label: "Wishlist", component: wishlistSection },
         { label: "Lists", component: listsSection },
         { label: "Formatter", component: formatterSection }
@@ -93,6 +94,13 @@ Item {
     Component {
         id: kakeraSection
         KakeraValueView {
+            channelProfileId: scope.channelProfileId
+            accountId: scope.accountId
+        }
+    }
+    Component {
+        id: investSection
+        InvestView {
             channelProfileId: scope.channelProfileId
             accountId: scope.accountId
         }

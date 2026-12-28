@@ -119,7 +119,7 @@ Do this order. Early waves make later ones cheaper; items in the same wave can r
 
 - ~~App-only wishlist → `$bw` advisory~~ — both shipped. Never auto-send `$bw`; the page prints the command.
 - **Auto investor** — spend stock without a manual click. Two separate sides (owner, 2026-12-28); **kakera first**:
-  - **Kakera**, in two parts: the kakera tower, and `$kl`. Automatic `$kl` is already in (preset › Expert › Kakera loots), so the open question there is how to split kakera between the two. Stock tracking and the `$ku` balance are in. **Needs from the owner:** one hand-typed tower purchase with Mudae's reply, and how much kakera to always keep.
+  - **Kakera:** ~~adviser~~ built 2026-12-28 (Advisor › Invest, `macro/invest.py`; costs, order and rules in [`KAKERA_INVESTING.md`](KAKERA_INVESTING.md)). It lists commands to copy. **Open:** buying automatically, once we decide when it should. That needs Mudae's reply to `$destroy` and to a confirmed `$b`.
   - **Spheres**, later, in two parts: `$op` upgrades and `$shop`. Each has 10 options, so picking the most efficient upgrade route is the hard part.
 - **Phase D**.
 - **Daily report / session row / achievements** — daily report shipped (`Statistics › Report`); session row and achievements still open.

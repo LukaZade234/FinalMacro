@@ -85,6 +85,8 @@ COMMAND_ALIASES: dict[str, str] = {
     "serverdisablelist": "serverdisablelist",
     # ``$kl 12000`` arrives as "kl 12000"; the leading word resolves it.
     "kl": "kakeraloot",
+    "kakera": "k",
+    "kakeratower": "kt",
     **ROLL_COMMAND_ALIASES,
 }
 

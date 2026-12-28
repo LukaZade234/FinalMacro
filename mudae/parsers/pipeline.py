@@ -38,6 +38,7 @@ from mudae.parsers.minigame_exhausted import (
 )
 from mudae.parsers.ohu import parse_ohu
 from mudae.parsers.ohu8 import parse_ohu8
+from mudae.parsers.invest import invest_kind, parse_invest
 from mudae.parsers.limroul import parse_limroul
 from mudae.parsers.ov import parse_ov
 from mudae.parsers.dk import parse_dk
@@ -90,6 +91,9 @@ _KIND_DISPLAY: dict[MessageKind, str] = {
     MessageKind.OWNERSHIP_UPDATE: "ownership update",
     MessageKind.OV: "$ov",
     MessageKind.LIMROUL: "$limroul",
+    MessageKind.KAKERA_BADGES: "$k",
+    MessageKind.KAKERA_TOWER: "$kt",
+    MessageKind.LOOT_PROFILE: "$lk",
     MessageKind.SHOP: "$shop",
     MessageKind.WISHLIST: "$wl",
     MessageKind.DISABLELIST: "$dl",
@@ -222,6 +226,12 @@ def parse_mudae_message(
     # otherwise valid sheet.
     if is_maintenance_message(content):
         return parse_maintenance(content)
+    # The kakera investor's sheets: embeds full of bold names, which the claim
+    # heuristics below would take ($k read as a claim).
+    from mudae.message_text import snapshot_visible_text
+
+    if invest_kind(snapshot_visible_text(snapshot)) is not None:
+        return parse_invest(snapshot_visible_text(snapshot))
     if is_roll_limit_message(content):
         return parse_roll_limit(content)
     if is_minigame_exhausted_message(content):
@@ -230,8 +240,6 @@ def parse_mudae_message(
     # A list clear / starwish-limit question answers the command just sent
     # (`$eall`, `$sw …`), so pairing would hand it to that command's parser —
     # `$sw` is not a list parser, and the question must be seen as one.
-    from mudae.message_text import snapshot_visible_text
-
     if is_list_prompt(snapshot_visible_text(snapshot)):
         return parse_list_prompt(snapshot_visible_text(snapshot))
     # Same for $give / $givek / $givesp: the question and the result answer

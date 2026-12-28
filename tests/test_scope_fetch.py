@@ -332,3 +332,44 @@ def test_alt_sheet_set_files_each_reply_under_the_alt():
         missing = asyncio.run(bridge._fetch_sheet_set(Actions(), file_as="alt-1"))
     assert missing == ["ov"]
     assert filed == [("bonus", 1, "alt-1"), ("bonus", 2, "alt-1"), ("shop", None, "alt-1")]
+
+
+def test_the_invest_page_plans_from_the_delivered_sheets(tmp_path, monkeypatch):
+    """Reply in, plan out; the split counts from the first complete reading."""
+    from gui.bridge import profile_fields_from_parse, profile_kind_from_parse
+    from tests.test_invest import K_EARLY, KT_MAIN, LK_MAIN, _parse
+
+    bridge = _bridge(tmp_path, monkeypatch)
+    monkeypatch.setattr(bridge, "_persist", lambda: None)
+    server = bridge._profiles.add_server("Key Server")
+    channel = bridge._profiles.add_channel(server, "mudae-w", "1111")
+
+    def deliver(text: str) -> None:
+        parsed = _parse(text)
+        kind = profile_kind_from_parse(parsed)
+        bridge._deliver_profile_update(json.dumps({
+            "discord_channel_id": 1111, "kind": kind, "summary": parsed.summary,
+            "fields": profile_fields_from_parse(parsed, kind), "account_id": "acc-a",
+        }))
+
+    maxed = K_EARLY.replace("Bronze III", "Bronze IV").replace("Silver I**", "Silver IV**")
+    deliver(maxed.replace("68,596", "10,678,290"))
+    deliver(KT_MAIN)
+    assert json.loads(bridge.investJson(channel, "acc-a"))["missing"] == ["$lk"]
+    assert bridge._invest_options.by_scope == {}
+
+    deliver(LK_MAIN)
+    page = json.loads(bridge.investJson(channel, "acc-a"))
+    assert [row["command"] for row in page["plan"]["rows"]] == ["$kl 12000"]
+    assert page["balance"] == 10_678_290 and page["options"]["split"] == 0
+    # Another account on the same server has read nothing.
+    assert json.loads(bridge.investJson(channel, "acc-b"))["ready"] is False
+
+    # Loots opened since then count towards the split.
+    deliver(LK_MAIN.replace("13,828,000", "13,840,000"))
+    assert json.loads(bridge.investJson(channel, "acc-a"))["plan"]["loots_spent"] == 6_000_000
+    # A new split starts from zero; other settings don't touch it.
+    bridge.setInvestOptions(channel, "acc-a", json.dumps({"split": 50}))
+    bridge.setInvestOptions(channel, "acc-a", json.dumps({"keep": 1000}))
+    page = json.loads(bridge.investJson(channel, "acc-a"))
+    assert page["plan"]["loots_spent"] == 0 and page["options"]["keep"] == 1000
