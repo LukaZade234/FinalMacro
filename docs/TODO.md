@@ -8,6 +8,8 @@ Follow **Unlock path** unless you specifically want a quick win or a single high
 
 ## Next up
 
+~~**Discord cancelled a friend's token**~~: done 2026-12-28, the friend says it works now. The token had come from the Discord desktop app, the likely cause ([discord.py-self #954](https://github.com/dolfies/discord.py-self/issues/954)); Accounts now says to use a browser. If a token is refused again, get the Run page's message and the latest `data/session_logs` file.
+
 The **one-click lists are finished** (2026-11-04): `$dl`, `$adl`, `$sdl` and `$wl` are fetched, saved as presets, edited, copied as commands and sent back from **Advisor › Lists** — see the section of that name below, and only first-live-send checks remain.
 
 **Settings preflight check: built 2026-12-26** ([`PARSED_FIELDS.md`](PARSED_FIELDS.md) §A, `macro/preflight.py`). Mudae › checks, a warning box on Run, and a feed line at connect. Not checked yet: `displaykeys`, `perstogglebutton`, the snipe delays and `hideinfodisable`.
