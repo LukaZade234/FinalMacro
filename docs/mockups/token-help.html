@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where to get a token — mockup</title>
+<style>
+/* Mockup: token steps on Accounts, and the refused-token notice on Run.
+   Palettes from gui/palettes.js; layout follows AccountsView.qml,
+   TokenNotice.qml / NoticeBox.qml and FoldRow.qml. */
+*{box-sizing:border-box;margin:0;padding:0}
+:root,[data-p=bone]{--bg:#e9ebee;--surface:#f8f9fa;--raise:#dfe3e8;--line:#ccd2d9;--fg:#161b21;--dim:#57616c;--mute:#6d7782;--accent:#c2185b;--accent2:#5b3fc4;--good:#0d8a68;--warn:#9a6510;--bad:#c1352f;--on:#fff}
+[data-p=kakera]{--bg:#0d0d13;--surface:#15151e;--raise:#1c1c28;--line:#272736;--fg:#e8e8f4;--dim:#9292a8;--mute:#75758a;--accent:#e8479e;--accent2:#8b6cf0;--good:#3ed6b8;--warn:#f2a83c;--bad:#ff5c6c;--on:#14060d}
+body{background:#3a3e45;color:#e6e8eb;font:13px/1.5 "IBM Plex Mono",ui-monospace,"DejaVu Sans Mono",monospace;padding:20px 16px 60px}
+button{font:inherit}button:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.bar,.about{max-width:1100px;margin:0 auto 14px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 24px}.bar div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.bar span{color:#c0c5cd}
+.bar button{font-size:12px;color:#d7dae0;background:#2b2e34;border:1px solid #50555e;border-radius:4px;padding:4px 10px;cursor:pointer}
+.bar button[aria-pressed=true]{background:#e6e8eb;color:#17191d}
+.win{max-width:1100px;min-height:600px;margin:0 auto;background:var(--bg);color:var(--fg);box-shadow:0 18px 50px #0007}
+.nav{display:flex;flex-wrap:wrap;gap:2px;background:var(--surface);border-bottom:1px solid var(--line);padding:6px 12px;color:var(--mute)}
+.nav b{color:var(--accent);margin-right:10px}.nav span{padding:3px 10px;border-radius:4px}.nav .on{background:var(--accent);color:var(--on);font-weight:600}
+.btn{color:var(--fg);background:var(--raise);border:1px solid var(--line);border-radius:3px;padding:4px 12px;font-size:12px;cursor:pointer}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.acc{display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;padding:16px;align-items:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.card h2{font-size:14px}
+.in{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px 10px;font-size:12px;overflow:hidden;white-space:nowrap}
+.row{padding:5px 8px;font-size:12px;border-radius:3px;color:var(--dim)}.row.on{background:var(--raise);color:var(--fg)}
+.form{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 10px;align-items:center;font-size:11px;color:var(--dim)}.form .in{color:var(--fg)}
+.lab{font-size:11px;color:var(--dim)}.small{font-size:10.5px;color:var(--mute)}
+.fold{border-top:1px solid var(--line)}
+.fold>button{width:100%;display:flex;gap:12px;text-align:left;background:none;border:0;color:var(--dim);padding:9px 4px;font-size:12px;cursor:pointer}
+.fold>button:hover{background:var(--raise)}.fold b{color:var(--fg);width:140px;flex:none}.fold i{font-style:normal;flex:1}
+ol{padding:4px 4px 12px 26px;font-size:12px;color:var(--dim)}li{padding:3px 0}li strong{color:var(--fg)}
+.note{border:1px solid var(--bad);border-radius:3px;background:color-mix(in srgb,var(--bad) 9%,transparent);padding:10px;font-size:12px;color:var(--dim)}
+.note strong{display:block;color:var(--bad);font-size:13px}.note .btn{margin-top:7px}
+.run{display:grid;grid-template-columns:minmax(0,1fr) 268px;min-height:560px}
+.feed{padding:12px 15px}.feed p{display:grid;grid-template-columns:78px 1fr;padding:2px 0;color:var(--dim)}.feed time{color:var(--mute)}.feed .bad{color:var(--bad)}
+.rail{border-left:1px solid var(--line);padding:11px 12px}
+.about{color:#d3d7dd;margin-top:18px}.about h2{font-size:14px;margin-bottom:4px}.about li{color:#d3d7dd}
+@media(max-width:700px){.acc,.run{grid-template-columns:minmax(0,1fr)}.rail{border-left:0;border-top:1px solid var(--line);order:-1}}
+</style>
+<body>
+<div class="bar" id="bar"></div>
+<main class="win" id="win"></main>
+<section class="about"><h2>What changes</h2><ul style="padding-left:20px">
+<li>Accounts gets a "Getting a token" row under the token field. It is closed normally, and opens by itself when Discord refused that account's token.</li>
+<li>Run's existing red notice says the likely reason. Its button opens Accounts, as now.</li>
+<li>An alt's small notice on Run stays as it is: "Paste a new one on Accounts."</li>
+</ul></section>
+<script>
+const S={v:'accounts',p:'bone',open:false}
+const nav=on=>`<div class="nav"><b>FinalMacro</b>${['run','accounts','alts','presets','mudae','statistics'].map(n=>`<span class="${n==on?'on':''}">${n}</span>`).join('')}</div>`
+const steps=`<ol>
+<li>Log in to Discord in <strong>a browser</strong>, on the same internet connection as this app. Chrome is recommended.</li>
+<li>Don't use a token from the <strong>Discord app</strong>. Discord may cancel it and log that device out.</li>
+<li>Paste the token above and press Save.</li>
+<li>Close the browser window <strong>without logging out</strong>. Logging out cancels the token.</li>
+<li>If a new token is refused too, stop and wait. Trying again and again can put the account at risk.</li></ol>`
+const accounts=ref=>nav('accounts')+`<div class="acc"><div class="card"><h2>Accounts</h2><div class="in" style="color:var(--mute)">Account name</div><button class="btn main">Add account</button><div class="row on">Main account (Main)</div><div class="row">Alt one (Alt)</div></div>
+<div class="card"><h2>Main account</h2>
+<div class="form"><span>Name</span><div class="in">Main account</div><span>Type</span><div class="in">Main</div><span>$p / $daily channel</span><div class="in">#mudae</div></div>
+${ref?`<div class="note"><strong>Discord refused this token</strong>It won't work again. Get a new one with the steps below.</div>`:''}
+<div class="lab">Token</div><div class="in">••••••••••••••••••••••••••••••••••••</div><div class="lab">☐ Show token</div>
+<div class="fold"><button id="fold" aria-expanded="${S.open}"><b>Getting a token</b><i>Use a browser, not the Discord app. Chrome is recommended</i><span>${S.open?'▾':'▸'}</span></button>${S.open?steps:''}</div>
+<div class="small">$p and $daily are per account, not per server. Pick one channel to send both; leave unset to skip.</div>
+<div><button class="btn main">Save</button></div></div></div>`
+const run=()=>nav('run')+`<div class="run"><section class="feed"><p><time>14:02:11</time><span>Rolling: 9 left</span></p><p><time>14:02:13</time><span>Rolling: 8 left</span></p><p><time>14:02:14</time><span class="bad">Discord refused Main account's token. The macro stopped</span></p></section>
+<aside class="rail"><div class="note"><strong>Discord refused Main account's token</strong>The macro stopped and won't retry. This can happen if the token came from the Discord app, or if that device logged out. Accounts has the steps for a new one.<br><button class="btn" id="go">Open Accounts</button></div></aside></div>`
+function draw(){document.body.dataset.p=S.p;win.innerHTML=S.v=='run'?run():accounts(S.v=='refused')
+const f=document.getElementById('fold');if(f)f.onclick=()=>{S.open=!S.open;draw()}
+const g=document.getElementById('go');if(g)g.onclick=()=>{S.v='refused';S.open=true;draw()}
+bar.innerHTML=`<div><span>Show</span>${[['accounts','Accounts'],['run','Run, token refused'],['refused','Accounts, token refused']].map(([k,t])=>`<button data-v="${k}" aria-pressed="${S.v==k}">${t}</button>`).join('')}</div><div><span>Palette</span>${['bone','kakera'].map(k=>`<button data-c="${k}" aria-pressed="${S.p==k}">${k}</button>`).join('')}</div>`
+bar.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{S.v=b.dataset.v;S.open=S.v=='refused';draw()})
+bar.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{S.p=b.dataset.c;draw()})}
+const [v,p]=location.hash.slice(1).split(',');if(v){S.v=v;S.open=v=='refused'}if(p)S.p=p
+draw()
+</script>
+</body></html>

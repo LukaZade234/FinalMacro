@@ -17,6 +17,7 @@ Item {
     property var serverData: ({ servers: [] })
     property int selectedIndex: 0
     property bool showToken: false
+    property bool tokenRefused: false
     property bool updating: false
     property int dailyChannelIndex: 0
     property var dailyLabels: ["Not set"]
@@ -85,6 +86,7 @@ Item {
 
     function loadEditor() {
         var acc = currentAccount()
+        refreshRefused()
         if (!acc) {
             nameField.text = ""
             tokenField.text = ""
@@ -96,6 +98,17 @@ Item {
         tokenField.text = acc.token
         typeCombo.currentIndex = acc.type === "Alt" ? 1 : 0
         dailyChannelIndex = indexForDailyChannel(acc.daily_channel_id)
+    }
+
+    // Opens the steps when the account shown has a refused token. Only on a
+    // change, so a reload doesn't undo opening or folding them by hand.
+    function refreshRefused() {
+        var acc = currentAccount()
+        var refused = acc ? App.tokenRefused(acc.id) : false
+        if (refused === tokenRefused)
+            return
+        tokenRefused = refused
+        tokenHelp.open = refused
     }
 
     function saveCurrent() {
@@ -113,6 +126,9 @@ Item {
 
     Connections {
         target: App
+        function onRefusedTokenChanged() {
+            accountsRoot.refreshRefused()
+        }
         function onConfigChanged() {
             accountsRoot.reload()
         }
@@ -195,123 +211,136 @@ Item {
             }
         }
 
-        PanelCard {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.maximumHeight: detailsCol.implicitHeight + 48
-            Layout.alignment: Qt.AlignTop
-            title: currentAccount() ? currentAccount().name : "Account details"
-            titleSize: 14
+        // Scrolls: in a small window the token steps are taller than the page.
+        ScrollablePage {
+            bottomPadding: 0
 
-            ColumnLayout {
-                id: detailsCol
+            PanelCard {
                 Layout.fillWidth: true
-                spacing: 10
+                title: currentAccount() ? currentAccount().name : "Account details"
+                titleSize: 14
 
-                GridLayout {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 10
-                    rowSpacing: 8
+                    spacing: 10
 
-                    Label { text: "Name"; color: Theme.fgSecondary; font.pixelSize: 11 }
-                    ThemedTextField {
-                        id: nameField
+                    GridLayout {
                         Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 10
+                        rowSpacing: 8
+
+                        Label { text: "Name"; color: Theme.fgSecondary; font.pixelSize: 11 }
+                        ThemedTextField {
+                            id: nameField
+                            Layout.fillWidth: true
+                        }
+
+                        Label { text: "Type"; color: Theme.fgSecondary; font.pixelSize: 11 }
+                        ThemedComboBox {
+                            id: typeCombo
+                            Layout.fillWidth: true
+                            model: ["Main", "Alt"]
+                        }
+
+                        Label {
+                            text: "$p / $daily channel"
+                            color: Theme.fgSecondary
+                            font.pixelSize: 11
+                        }
+                        ThemedComboBox {
+                            id: dailyChannelCombo
+                            Layout.fillWidth: true
+                            model: accountsRoot.dailyLabels
+                            currentIndex: accountsRoot.dailyChannelIndex
+                            enabled: accountsRoot.currentAccount() !== null
+                            onActivated: function(index) {
+                                if (accountsRoot.updating)
+                                    return
+                                var acc = accountsRoot.currentAccount()
+                                var options = accountsRoot.dailyChannelOptions()
+                                if (!acc || index < 0 || index >= options.length)
+                                    return
+                                accountsRoot.dailyChannelIndex = index
+                                App.setAccountDailyChannel(acc.id, options[index].id)
+                            }
+                        }
                     }
 
-                    Label { text: "Type"; color: Theme.fgSecondary; font.pixelSize: 11 }
-                    ThemedComboBox {
-                        id: typeCombo
+                    NoticeBox {
                         Layout.fillWidth: true
-                        model: ["Main", "Alt"]
+                        visible: accountsRoot.tokenRefused
+                        tone: Theme.bad
+                        title: "Discord refused this token"
+                        detail: "It won't work again. Get a new one with the steps below."
                     }
 
                     Label {
-                        text: "$p / $daily channel"
+                        text: "Token"
                         color: Theme.fgSecondary
                         font.pixelSize: 11
                     }
-                    ThemedComboBox {
-                        id: dailyChannelCombo
+
+                    // Always constrained to panel width; wrap when shown, mask when hidden.
+                    TextField {
+                        id: tokenField
                         Layout.fillWidth: true
-                        model: accountsRoot.dailyLabels
-                        currentIndex: accountsRoot.dailyChannelIndex
-                        enabled: accountsRoot.currentAccount() !== null
-                        onActivated: function(index) {
-                            if (accountsRoot.updating)
-                                return
-                            var acc = accountsRoot.currentAccount()
-                            var options = accountsRoot.dailyChannelOptions()
-                            if (!acc || index < 0 || index >= options.length)
-                                return
-                            accountsRoot.dailyChannelIndex = index
-                            App.setAccountDailyChannel(acc.id, options[index].id)
+                        Layout.preferredHeight: accountsRoot.showToken ? 72 : 36
+                        wrapMode: accountsRoot.showToken ? TextInput.WrapAnywhere : TextInput.NoWrap
+                        verticalAlignment: accountsRoot.showToken ? TextInput.AlignTop : TextInput.AlignVCenter
+                        selectByMouse: true
+                        echoMode: accountsRoot.showToken ? TextInput.Normal : TextInput.Password
+                        font.family: "Consolas, monospace"
+                        font.pixelSize: 11
+                        color: Theme.fgPrimary
+                        placeholderText: "Discord user token"
+                        placeholderTextColor: Theme.fgMuted
+                        selectionColor: Theme.accentPrimary
+                        selectedTextColor: Theme.bgDark
+                        leftPadding: 10
+                        rightPadding: 10
+                        topPadding: accountsRoot.showToken ? 8 : 0
+                        bottomPadding: accountsRoot.showToken ? 8 : 0
+                        background: Rectangle {
+                            radius: 6
+                            color: Theme.inputBg
+                            border.color: tokenField.activeFocus ? Theme.accentPrimary : Theme.border
+                            border.width: 1
                         }
                     }
-                }
 
-                Label {
-                    text: "Token"
-                    color: Theme.fgSecondary
-                    font.pixelSize: 11
-                }
-
-                // Always constrained to panel width; wrap when shown, mask when hidden.
-                TextField {
-                    id: tokenField
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: accountsRoot.showToken ? 72 : 36
-                    wrapMode: accountsRoot.showToken ? TextInput.WrapAnywhere : TextInput.NoWrap
-                    verticalAlignment: accountsRoot.showToken ? TextInput.AlignTop : TextInput.AlignVCenter
-                    selectByMouse: true
-                    echoMode: accountsRoot.showToken ? TextInput.Normal : TextInput.Password
-                    font.family: "Consolas, monospace"
-                    font.pixelSize: 11
-                    color: Theme.fgPrimary
-                    placeholderText: "Discord user token"
-                    placeholderTextColor: Theme.fgMuted
-                    selectionColor: Theme.accentPrimary
-                    selectedTextColor: Theme.bgDark
-                    leftPadding: 10
-                    rightPadding: 10
-                    topPadding: accountsRoot.showToken ? 8 : 0
-                    bottomPadding: accountsRoot.showToken ? 8 : 0
-                    background: Rectangle {
-                        radius: 6
-                        color: Theme.inputBg
-                        border.color: tokenField.activeFocus ? Theme.accentPrimary : Theme.border
-                        border.width: 1
+                    ThemedCheckBox {
+                        text: "Show token"
+                        textSize: 11
+                        checked: accountsRoot.showToken
+                        onToggled: accountsRoot.showToken = checked
                     }
-                }
 
-                ThemedCheckBox {
-                    text: "Show token"
-                    textSize: 11
-                    checked: accountsRoot.showToken
-                    onToggled: accountsRoot.showToken = checked
-                }
+                    TokenHelp {
+                        id: tokenHelp
+                    }
 
-                Label {
-                    Layout.fillWidth: true
-                    text: "$p and $daily are per account, not per server. Pick one channel to send both; leave unset to skip."
-                    color: Theme.fgMuted
-                    font.pixelSize: 10
-                    wrapMode: Text.WordWrap
-                }
+                    Label {
+                        Layout.fillWidth: true
+                        text: "$p and $daily are per account, not per server. Pick one channel to send both; leave unset to skip."
+                        color: Theme.fgMuted
+                        font.pixelSize: 10
+                        wrapMode: Text.WordWrap
+                    }
 
-                Label {
-                    Layout.fillWidth: true
-                    text: "Active run target is chosen on the Run tab."
-                    color: Theme.fgMuted
-                    font.pixelSize: 10
-                    wrapMode: Text.WordWrap
-                }
+                    Label {
+                        Layout.fillWidth: true
+                        text: "Active run target is chosen on the Run tab."
+                        color: Theme.fgMuted
+                        font.pixelSize: 10
+                        wrapMode: Text.WordWrap
+                    }
 
-                ThemedButton {
-                    text: "Save"
-                    accent: true
-                    onClicked: saveCurrent()
+                    ThemedButton {
+                        text: "Save"
+                        accent: true
+                        onClicked: saveCurrent()
+                    }
                 }
             }
         }

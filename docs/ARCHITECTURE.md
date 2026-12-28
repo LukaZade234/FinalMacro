@@ -420,7 +420,10 @@ mid-run): `ChannelMonitor` remembers the token and never sends it again;
 `on_login_refused` tells the owner. For the run account the bridge stops the run
 (`_end_run_for_refused_token`) and every Run page shows `TokenNotice` until the
 account has a different token. Another account's refused token only drops its
-`$p`/`$daily` until the next Connect.
+`$p`/`$daily` until the next Connect. Accounts marks any refused token
+(`tokenRefused`) and opens `TokenHelp`, the steps for getting a new one:
+Discord has been cancelling tokens copied from its desktop app since December
+2026 ([discord.py-self #954](https://github.com/dolfies/discord.py-self/issues/954)).
 
 **Bridge** (`gui/bridge.py`, "multi-account: alts"): `_start_alts` runs after
 the main connects (and when Alts is switched on mid-run); `_stop_alts` runs

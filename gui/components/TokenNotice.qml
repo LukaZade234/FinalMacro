@@ -23,6 +23,6 @@ NoticeBox {
     visible: account !== ""
     tone: Theme.bad
     title: "Discord refused " + account + "'s token"
-    detail: "The macro stopped and won't retry. Paste a new token on Accounts, then connect again."
+    detail: "The macro stopped and won't retry. This can happen if the token came from the Discord app, or if that device logged out. Accounts has the steps for a new one."
     action: "Open Accounts"
 }

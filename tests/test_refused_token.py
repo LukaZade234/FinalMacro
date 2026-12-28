@@ -102,3 +102,13 @@ def test_dailies_do_not_repeat_a_switch_to_a_refused_token():
     runtime._switch_to, runtime._refused = switch, lambda token: token == "bad"
     assert asyncio.run(runtime.switch_with_retries("bad", 1)) is False
     assert calls == ["bad"]
+
+
+def test_accounts_marks_a_refused_token_until_it_is_replaced(bridge):
+    bridge._note_refused_token("tok-x")  # how an alt's connection reports it
+    assert bridge.tokenRefused("x") and not bridge.tokenRefused("m")
+    assert not bridge.tokenRefused("gone")
+    bridge._accounts.accounts[1].token = ""
+    assert not bridge.tokenRefused("x")
+    bridge._accounts.accounts[1].token = "tok-new"
+    assert not bridge.tokenRefused("x")

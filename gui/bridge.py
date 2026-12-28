@@ -3927,9 +3927,16 @@ class AppBridge(QObject):
             if str(getattr(a, "token", "") or "").strip() not in self._refused_tokens
         ]
 
+    def _note_refused_token(self, token: str) -> None:
+        """Remember it, and let Accounts show it (any thread)."""
+        self._refused_tokens.add(token)
+        QMetaObject.invokeMethod(
+            self, "_emit_refused_token", Qt.ConnectionType.QueuedConnection
+        )
+
     def _on_run_login_refused(self, token: str) -> None:
         """The run's own connection was turned away (reader loop)."""
-        self._refused_tokens.add(token)
+        self._note_refused_token(token)
         if token == self._switching_token:
             return  # the switch itself reports it
         if token == str(self._run_token or "").strip():
@@ -3974,6 +3981,13 @@ class AppBridge(QObject):
         if account is None or str(account.token or "").strip() != refused["token"]:
             return ""
         return str(refused["name"])
+
+    @Slot(str, result=bool)
+    def tokenRefused(self, account_id: str) -> bool:
+        """Whether Discord refused the token this account has now."""
+        account = self._accounts.find_account(account_id)
+        token = str(getattr(account, "token", "") or "").strip()
+        return bool(token) and token in self._refused_tokens
 
     # ---- multi-account: alts ----------------------------------------------
     #
@@ -4072,7 +4086,7 @@ class AppBridge(QObject):
         def make_monitor(token: str, channel: int, on_parsed: Any) -> ChannelMonitor:
             monitor = ChannelMonitor(token=token, channel_id=channel, on_parsed=on_parsed)
             # The pool says so; this keeps its $p/$daily from trying it too.
-            monitor.on_login_refused = self._refused_tokens.add
+            monitor.on_login_refused = self._note_refused_token
             return monitor
 
         pool = AccountPool(
