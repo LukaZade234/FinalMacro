@@ -475,17 +475,24 @@ class MacroConfig:
     def us_roll_timeout_retry_delay(self) -> float:
         return max(2.0, float(self.us_roll_timeout_retry_sec))
 
-    def us_kakera_colours(self) -> set[str] | None:
+    def us_kakera_colours(self, *, perk8: bool = False) -> set[str] | None:
         """Colours that may be clicked on ``$us`` rolls; ``None`` for no limit."""
         policy = self.us_roll_kakera
         if not policy.override:
             return None
         if policy.skip_kakera:
             return set()
+        if perk8 and self.kakera_reaction.smart:
+            return None
         return {*policy.types_allowed, "kakeraP"} if policy.types_allowed else None
 
-    def kakera_rules_for_roll(self, *, us_roll: bool) -> KakeraReactionRules:
-        """Effective kakera rules for a roll (normal hourly vs ``$us``-added)."""
+    def kakera_rules_for_roll(self, *, us_roll: bool, perk8: bool = False) -> KakeraReactionRules:
+        """Effective kakera rules for a roll (normal hourly vs ``$us``-added).
+
+        A character has perk 8 only on its first roll of the day, so with smart
+        kakera the ``$us`` colour list doesn't hold there: what it blocks is
+        gone for the day (2026-12-29: a light and a chaos lost to it).
+        """
         base = self.kakera_reaction
         if not us_roll:
             return base
@@ -495,6 +502,8 @@ class MacroConfig:
         if policy.skip_kakera:
             return KakeraReactionRules(enabled=False)
         us_types = list(policy.types_allowed)
+        if base.smart and perk8:
+            return base
         if base.smart:
             # The $us list still decides which colours may be clicked there.
             never = set(base.smart_never)

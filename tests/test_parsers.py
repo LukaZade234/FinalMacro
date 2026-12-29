@@ -2325,3 +2325,21 @@ def test_shop_8_starwish_share_marker_on_a_roll():
     assert "\U0001f320" in format_roll_line(both)
     assert roll(plain, "(\U0001f320\U0001f5112,006)  \u00b7 Belongs to me")["starwish_share"] is True
     assert not roll(plain, "(\U0001f5112,006)  \u00b7 Belongs to me").get("starwish_share")
+
+
+def test_a_wish_protected_roll_is_flagged_and_keeps_its_series():
+    from mudae.parsers.roll import parse_roll
+
+    def parsed(first_line):
+        return parse_roll(MudaeMessageSnapshot(
+            message_id=1, channel_id=99, channel_name="c", guild_id=1, guild_name="s",
+            author_id=432610292342587392, author_name="Mudae", is_mudae=True, content="",
+            embeds=[{"title": "", "author": "Lucy", "footer": "",
+                     "description": f"{first_line}\nClaims: #78\nLikes: #125\n**12,334,631**<:kakera:1>"}],
+            buttons=[], created_at="",
+        )).fields
+
+    fields = parsed("Cyberpunk: Edgerunners <:wishprotect:633217581725122570>")
+    assert fields["wish_protected"] is True
+    assert fields["series"] == "Cyberpunk: Edgerunners" and fields["claim_rank"] == 78
+    assert parsed("Cyberpunk: Edgerunners")["wish_protected"] is None

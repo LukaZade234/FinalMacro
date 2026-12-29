@@ -54,6 +54,11 @@ RT_TICK_TIMEOUT_SEC = 8.0
 # Between the tick and the claim, as the main waits.
 RT_SETTLE_SEC = 1.0
 CLAIM_REACTION_EMOJI = "💖"
+# A wish-protected roll is only its roller's for the first few seconds, and
+# Mudae says nothing to anyone else's click. Try once a second until it takes
+# (2026-12-29: a try after 10 s did), leaving time for another alt after that.
+PROTECTED_RETRY_SEC = 1.0
+PROTECTED_MAX_SEC = 25.0
 # On its own rolls an alt's $rt is worth one claim whenever it is spent, so
 # only a claim reset about to land (which would waste it) holds it back.
 OWN_RT_MIN_MINUTES = 2
@@ -295,24 +300,27 @@ class AltClaims:
             if own and session.state.claim_available is not True:
                 if not self.own_rt_ready(session) or not await self._use_rt(session, name):
                     return None
-            if not await self._send(session, record):
+            protected = bool(record.fields.get("wish_protected")) and not own
+            if not protected and not await self._send(session, record):
                 self._log(f"Alts: {session.spec.name} could not claim {name}")
                 return None
             # Only replies newer than this roll: an earlier claim of the same
             # character (the farm claims one target over and over) is still in
             # the queue, and taking it read kleinam0n's own claim as
             # lukijade's (2026-11-06).
-            found = await session.actions.wait_for(
-                lambda s, p: _after(s, record.message_id)
-                and (
+            def answers(s: Any, p: Any) -> bool:
+                return _after(s, record.message_id) and (
                     p.kind == MessageKind.CLAIM_INTERVAL
                     or (
                         p.kind in (MessageKind.CLAIM, MessageKind.MARRIAGE)
                         and _same_name(p.fields.get("character"), name)
                     )
-                ),
-                timeout=self._timeout,
-            )
+                )
+
+            if protected:
+                found = await self._claim_protected(session, record, answers)
+            else:
+                found = await session.actions.wait_for(answers, timeout=self._timeout)
             parsed = found[1] if found is not None else await self._owner_on_roll(session, record)
             if parsed is None:
                 self._log(f"Alts: {session.spec.name} claimed {name} — no answer from Mudae")
@@ -357,6 +365,21 @@ class AltClaims:
         finally:
             session.status = previous
             self._pool.notify()
+
+    async def _claim_protected(self, session: Any, record: RollRecord, answers: Any) -> Any:
+        """Click about once a second until Mudae answers or the time is up."""
+        name = record.character_name or "?"
+        self._log(f"Alts: {name} is wish-protected — {session.spec.name} tries every second")
+        end = time.monotonic() + PROTECTED_MAX_SEC
+        while True:
+            started = time.monotonic()
+            sent = await self._send(session, record)
+            pause = max(0.05, PROTECTED_RETRY_SEC - (time.monotonic() - started))
+            found = await session.actions.wait_for(answers, timeout=pause)
+            if found is not None or time.monotonic() >= end:
+                return found
+            if not sent and await self._owner_on_roll(session, record) is not None:
+                return None  # claimed: the caller reads by whom
 
     async def _owner_on_roll(self, session: Any, record: RollRecord) -> Any:
         """No reply seen: the roll itself names its owner once it is claimed."""

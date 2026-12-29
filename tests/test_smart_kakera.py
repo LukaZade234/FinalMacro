@@ -268,6 +268,19 @@ def test_us_rolls_keep_their_own_colour_list_and_skip():
     assert not config.kakera_rules_for_roll(us_roll=True).enabled
 
 
+def test_the_us_colour_list_does_not_hold_on_perk_8():
+    config = MacroConfig.from_dict({
+        "kakera_reaction": {"enabled": True, "smart": True},
+        "us_roll_kakera": {"override": True, "types_allowed": ["kakeraW"]},
+    })
+    assert config.kakera_rules_for_roll(us_roll=True, perk8=True) == config.kakera_reaction
+    assert config.us_kakera_colours(perk8=True) is None
+    assert config.us_kakera_colours() == {"kakeraW", "kakeraP"}
+    config.us_roll_kakera.skip_kakera = True  # "no kakera on $us" still means none
+    assert not config.kakera_rules_for_roll(us_roll=True, perk8=True).enabled
+    assert config.us_kakera_colours(perk8=True) == set()
+
+
 def test_us_rolls_only_count_the_colours_clicked_there():
     config = MacroConfig.from_dict({"us_roll_kakera": {"override": True, "types_allowed": ["kakeraW"]}})
     s, st = smart(), state(pool=100)

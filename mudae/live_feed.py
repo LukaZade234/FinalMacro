@@ -182,6 +182,8 @@ def format_roll_line(fields: dict[str, Any]) -> str:
     wished = fields.get("wished_by")
     if wished:
         parts.append(f"wish×{len(wished)}")
+    if fields.get("wish_protected"):
+        parts.append("wish-protected")
     if fields.get("perk_6"):
         spawner = fields.get("spawned_by") or "?"
         parts.append(f"spawned by {spawner}")

@@ -2039,7 +2039,9 @@ while it is on. They stay saved.
 - Without `$bonus` nothing can be valued, so the colour lists are used. Without
   perk 8 or `$shop`, those parts do nothing.
 - What it leaves for power or a perk-8 click goes to the alts. "Never click"
-  colours do not. `$us` keeps its skip and its colour list; only the colours
+  colours do not. `$us` keeps its skip and its colour list, except
+  that the list doesn't hold on perk-8 rolls (each character has perk 8 once a
+  day, so a blocked button there is lost); only the colours
   clicked there count in the forecast, and power costs the same there.
 
 **Power /** `$dk` **reserve** (`macro/perk8_power.py`) is optional on the perk-8
@@ -2883,6 +2885,12 @@ Built (`macro/roll_cycle.py` `_force_divorce_alt_cycle`, `macro/alt_claims.py`
 - **Unclear outcomes.** If the reply to a divorce from the alt can't be read,
   the alt's `$mmk=` decides: still listed means nothing happened. If a give
   isn't confirmed, the main's `$mmk=` decides.
+- **Wish-protected spawns** (`:wishprotect:` beside the series). For the first
+  few seconds only the account that rolled it can claim, and Mudae ignores other
+  clicks without a word. The alt whose turn it is clicks about once a second
+  until Mudae answers, for 25 s at most, then the next alt gets its try. An
+  alt's `$rt` is only used after alts with a claim in hand have tried. Holds for
+  every claim on a roll the alt didn't make itself (`_claim_protected`).
 - **Claims kept for the farm.** While the farm runs, alts with Force divorce
   on take no spare or end-of-batch claims: their claim is an alt cycle.
 - **Only replies newer than the roll.** The farm claims and gives the same

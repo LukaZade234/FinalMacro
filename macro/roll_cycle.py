@@ -2316,7 +2316,9 @@ class RollCycleEngine:
         session_records.append(record)
         if self.smart_kakera is not None:
             self.smart_kakera.record(
-                fields, self._state, colours=self._config.us_kakera_colours() if us_roll else None
+                fields,
+                self._state,
+                colours=self._config.us_kakera_colours(perk8=bool(fields.get("perk_8"))) if us_roll else None,
             )
 
         if fields.get("keys") or fields.get("omega_keys"):
@@ -2379,7 +2381,9 @@ class RollCycleEngine:
                 stop=stop_on_interrupt,
             )
 
-        kakera_rules = self._config.kakera_rules_for_roll(us_roll=us_roll)
+        kakera_rules = self._config.kakera_rules_for_roll(
+            us_roll=us_roll, perk8=bool(fields.get("perk_8"))
+        )
         extras_before = chaos_extra_rolls(self._state)
         await self._make_kakera_reactor().react(
             message_id=snapshot.message_id,

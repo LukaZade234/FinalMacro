@@ -86,7 +86,7 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: rules.us_roll_kakera && rules.us_roll_kakera.override
                 && !rules.us_roll_kakera.skip_kakera
-            title: "Kakera colors on $us rolls (none = any)"
+            title: "Kakera colors on $us rolls (none = any; smart kakera ignores this on perk 8)"
             options: kakeraOptions
             selected: rules.us_roll_kakera ? (rules.us_roll_kakera.types_allowed || []) : []
             onSelectionChanged: function(ids) {

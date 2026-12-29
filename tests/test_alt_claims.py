@@ -353,3 +353,43 @@ def test_a_free_claim_by_an_alt_is_recognised_and_keeps_its_claim():
 
     got, claim = asyncio.run(go())
     assert got["account_id"] == "alt1" and claim is True
+
+
+def test_a_wish_protected_roll_is_tried_until_the_protection_ends(monkeypatch):
+    """2026-12-29: kleinam0n clicked once, waited 8 s, and lukijade's $rt went
+    on the same roll while kleinam0n still had a claim."""
+    import macro.alt_claims as ac
+
+    monkeypatch.setattr(ac, "PROTECTED_RETRY_SEC", 0.05)
+
+    async def go():
+        tries = {"n": 0}
+
+        def reply(name, mid):
+            tries["n"] += 1
+            return _won(name, mid) if tries["n"] >= 4 else None
+
+        pool, mons = await _pool(reply, can_claim=(False, True))
+        sent = _with_rt(pool, mons, "alt1")
+        helper = AltClaims(pool, reply_timeout=0.5, rt_settle=0)
+        got = await helper.claim_for_farm(_record(1, "Reze", 600, wish_protected=True))
+        return got, len(mons["alt2"].clicks), sent
+
+    got, clicks, sent = asyncio.run(go())
+    assert got["account_id"] == "alt2" and clicks == 4 and sent == []
+
+
+def test_a_protected_roll_that_never_opens_goes_to_the_next_alt(monkeypatch):
+    import macro.alt_claims as ac
+
+    monkeypatch.setattr(ac, "PROTECTED_RETRY_SEC", 0.05)
+    monkeypatch.setattr(ac, "PROTECTED_MAX_SEC", 0.2)
+
+    async def go():
+        pool, mons = await _pool(lambda n, mid: _won(n, mid) if n == "alt2" else None)
+        helper = AltClaims(pool, reply_timeout=0.5)
+        got = await helper.claim_for_farm(_record(1, "Reze", 600, wish_protected=True))
+        return got, len(mons["alt1"].clicks)
+
+    got, clicks = asyncio.run(go())
+    assert got["account_id"] == "alt2" and clicks >= 3

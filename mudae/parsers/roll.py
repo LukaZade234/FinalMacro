@@ -80,6 +80,7 @@ ROLL_FIELD_KEYS: tuple[str, ...] = (
     "owner",
     "can_claim",
     "free_claim",
+    "wish_protected",
     "claim_method",
     "claim_rank",
     "like_rank",
@@ -123,6 +124,12 @@ def _parse_rank(description: str, label: str) -> int | None:
     if not match:
         return None
     return int(match.group(1).replace(",", ""))
+
+
+def _is_wish_protected(description: str) -> bool:
+    """``:wishprotect:`` beside the series: only whoever rolled it can claim it
+    for the first few seconds."""
+    return ":wishprotect:" in description.lower()
 
 
 def _is_starwish(description: str) -> bool:
@@ -348,6 +355,7 @@ def parse_roll(
     fields["character_name"] = character_name
     fields["series"] = _parse_series(description)
     fields["starwish"] = _is_starwish(description)
+    fields["wish_protected"] = True if _is_wish_protected(description) else None
     if _STARWISH_SHARE_RE.search(description) or _STARWISH_SHARE_FOOTER in _footer_prefix(footer):
         fields["starwish_share"] = True
     new_soulmate = _is_new_soulmate(description)
@@ -403,6 +411,8 @@ def parse_roll(
         summary += " · unclaimed"
         if fields.get("free_claim"):
             summary += " (free)"
+        if fields.get("wish_protected"):
+            summary += " (wish-protected)"
     if fields["total_kakera"] is not None:
         summary += f" · {fields['total_kakera']} kakera"
     if fields.get("spheres") is not None:
