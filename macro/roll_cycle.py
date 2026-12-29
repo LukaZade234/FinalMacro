@@ -819,7 +819,10 @@ class RollCycleEngine:
         if session is None or not session.active or self._stop.is_set():
             return False
         if self.alt_fd_settle is not None:
-            await self.alt_fd_settle()
+            try:
+                await self.alt_fd_settle()
+            except Exception as exc:  # noqa: BLE001 - alts must not stop the farm
+                self._log(f"Alts: could not read their claims ({exc})")
         session.ready_for_next_cycle()
         if session.needs_target(str(mudae_daily_date(utc_now()))):
             override = str(

@@ -35,6 +35,7 @@ from typing import Any, Awaitable, Callable
 from macro.actions import is_harem_parse_result, is_ohu_parse_result
 from macro.alt_rules import AltRules, tier_of
 from macro.config import MacroConfig
+from macro.live_clock import remaining_minutes
 from macro.state import AccountState
 from macro.transfers import TransferParty, TransferResult, Transfers
 from macro.tu_apply import apply_tu_fields
@@ -53,6 +54,10 @@ START_WAIT_SEC = 10.0
 # the hourly reconnect whether an alt can claim this cycle, just as the alts
 # are coming up. Judging without them would skip that hour's alt cycles.
 FARM_WAIT_SEC = 5.0
+# The farm counts an alt's claim and ``$rt`` as slots, so it asks an alt whose
+# last ``$tu`` is older than this. The session start then doesn't ask again.
+FARM_READ_MAX_AGE_SEC = 600.0
+JUST_READ_SEC = 60.0
 # How often a keeper looks at its gateway, and how long a drop may last before
 # it steps in: discord.py resumes most drops itself within a moment.
 LINK_POLL_SEC = 1.0
@@ -154,6 +159,8 @@ class AltSession:
     kakera_from_main_rolls: int = 0
     # monotonic time of this alt's last command (``AccountPool.own_gap``).
     last_command_at: float = 0.0
+    # When its last answered ``$tu`` came (monotonic; ``None``: never).
+    read_at: float | None = None
     # Characters claimed on the main's rolls, waiting for the batch-end $give.
     claimed_for_main: list[str] = field(default_factory=list)
 
@@ -696,6 +703,7 @@ class AccountPool:
         if user:
             session.mudae_name = user
         apply_tu_fields(session.state, parsed.fields)
+        session.read_at = time.monotonic()
         was_silent, session.silent_since = session.silent_since, ""
         if session.link == LINK_SILENT:
             self._set_link(session, LINK_UP)
@@ -704,7 +712,34 @@ class AccountPool:
         self._on_change()
         return True
 
-    async def refresh_all(self) -> None:
+    async def read_for_farm(self) -> None:
+        """Alts whose claim and ``$rt`` aren't known (or are old) ``$tu`` now.
+
+        The farm can hunt before any session has started: with no hourly rolls
+        left it goes straight to ``$us``, and unread alts counted as having no
+        slot, so their ``$rt`` sat unused (2026-12-29).
+        """
+        for session in [s for s in self.sessions.values() if s.alive]:
+            if session.silent_since or not self._read_is_old(session):
+                continue
+            if await self.refresh_status(session):
+                state = session.state
+                claim = "can claim" if state.claim_available is True else "claim on cooldown"
+                rt = "$rt ready" if state.rt_available is True else "no $rt"
+                self._log(f"Alts: {session.spec.name} — {claim} · {rt}")
+            elif session.actions.maintenance.pending:
+                break
+
+    @staticmethod
+    def _read_is_old(session: AltSession) -> bool:
+        if session.read_at is None or time.monotonic() - session.read_at > FARM_READ_MAX_AGE_SEC:
+            return True
+        # Its claim came back since.
+        return session.state.claim_available is False and (
+            remaining_minutes(session.state.claim_reset_at) == 0
+        )
+
+    async def refresh_all(self, *, unless_read_within: float = 0.0) -> None:
         """``$tu`` for every connected alt, one after another in turn order.
 
         Opens the session: an alt that comes up from here on asks for itself.
@@ -712,6 +747,8 @@ class AccountPool:
         self._session_open = True
         for session in [s for s in self.sessions.values() if s.alive]:
             session.late = False
+            if session.read_at is not None and time.monotonic() - session.read_at < unless_read_within:
+                continue
             if not await self.refresh_status(session) and session.actions.maintenance.pending:
                 break  # the others would only be told the same
 

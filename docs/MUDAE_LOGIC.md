@@ -2890,6 +2890,12 @@ Built (`macro/roll_cycle.py` `_force_divorce_alt_cycle`, `macro/alt_claims.py`
   and has it given back; the farm only stops for another player. A record
   saying "divorced" with the target missing from the main's harem asks each
   alt's `$mmk=` before hunting.
+- **The alts are asked before the farm counts slots** (2026-12-29). Their `$tu`
+  used to come only with the hour's first rolls. Started with no hourly rolls
+  left, the farm went straight to `$us` with the alts unread, counted no slot
+  for them, and stopped after the main's claim. Now any alt not read in the last
+  10 minutes, or whose claim reset has passed, sends `$tu` first
+  (`AccountPool.read_for_farm`), and the log says what each one has.
 - **An alt's own `$rt`** (Claims › "Spend the alt's $rt too"). An alt whose
   claim is spent but whose `$rt` is ready counts as one more slot, once the
   main's claim and `$rt` are spent. No time limit before the reset. When the target

@@ -4177,7 +4177,7 @@ class AppBridge(QObject):
             await self._stop_alts()
 
     async def _start_alts(self, main_id: str, channel_id: int) -> None:
-        from macro.account_pool import FARM_WAIT_SEC, AccountPool
+        from macro.account_pool import FARM_WAIT_SEC, JUST_READ_SEC, AccountPool
         from macro.turns import ChannelCoordinator
 
         if self._alt_pool is not None:
@@ -4260,7 +4260,8 @@ class AppBridge(QObject):
                 # Any still in standby (the main came back by another route)
                 # start connecting now and catch up by themselves.
                 pool.restore_for_notifications()
-                await pool.refresh_all()
+                # The farm may have asked them a moment ago.
+                await pool.refresh_all(unless_read_within=JUST_READ_SEC)
                 await alt_daily.run_due()
                 self._on_alts_live()
 
@@ -4304,7 +4305,12 @@ class AppBridge(QObject):
 
             # Force-divorce alt cycles: one per alt with a claim, after the main's.
             self._engine.alt_fd_ready = alt_claims.farm_ready
-            self._engine.alt_fd_settle = lambda: pool.first_tries(FARM_WAIT_SEC)
+
+            async def alt_fd_settle() -> None:
+                await pool.first_tries(FARM_WAIT_SEC)
+                await pool.read_for_farm()
+
+            self._engine.alt_fd_settle = alt_fd_settle
             self._engine.alt_fd_claim = alt_claims.claim_for_farm
             self._engine.alt_fd_return = alt_fd_return
             # The main divorces the target straight from the alt holding it;

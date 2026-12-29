@@ -684,7 +684,9 @@ def test_the_bridge_lets_a_late_alt_catch_up_at_the_batch_end(tmp_path):
             bridge._macro_state.rolls_left = 0
             await engine.alt_batch_end([])
             assert daily == [["a1"], ["a2"]]
-            await engine.alt_fd_settle()  # nobody on a first try: no wait
+            before = [len(m.sent) for m in t.mons.values()]
+            await engine.alt_fd_settle()  # nobody on a first try, all just read
+            assert [len(m.sent) for m in t.mons.values()] == before
             await bridge._stop_alts()
             assert engine.alt_fd_settle is None
 
@@ -889,5 +891,35 @@ def test_the_bridge_connects_an_alt_enabled_mid_run(tmp_path):
             await _until(lambda: bridge._alt_pool is None)
             assert bridge._engine.before_roll_batch is None
             bridge._loop = None
+
+    asyncio.run(go())
+
+
+def test_the_farm_reads_alts_it_knows_nothing_about(monkeypatch):
+    """2026-12-29: started with no hourly rolls, the farm hunted before the
+    alts' first $tu, so their claims and $rt never counted as slots."""
+    import macro.account_pool as ap
+
+    monkeypatch.setattr(ap, "OWN_COMMAND_GAP_SEC", 0)
+
+    async def go():
+        t = _kept_pool()
+        await t.pool.start([_spec("a1"), _spec("a2")], 1)
+        first, second = t.pool.sessions["a1"], t.pool.sessions["a2"]
+        assert first.state.rt_available is None
+        await t.pool.read_for_farm()
+        assert [m.sent for m in t.mons.values()] == [["tu"], ["tu"]]
+        assert first.state.claim_available is not None
+        # Known now: neither the farm nor the session start asks again.
+        await t.pool.read_for_farm()
+        await t.pool.refresh_all(unless_read_within=ap.JUST_READ_SEC)
+        assert [m.sent for m in t.mons.values()] == [["tu"], ["tu"]]
+        # A passed claim reset, or an old reading, is asked again.
+        first.state.claim_available = False
+        first.state.claim_reset_at = "2020-01-01T00:00:00+00:00"
+        second.read_at -= ap.FARM_READ_MAX_AGE_SEC + 1
+        await t.pool.read_for_farm()
+        assert [m.sent for m in t.mons.values()] == [["tu"] * 2, ["tu"] * 2]
+        await t.pool.stop()
 
     asyncio.run(go())
