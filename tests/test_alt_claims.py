@@ -314,20 +314,42 @@ def test_farm_alt_with_rt_and_no_claim_spends_rt_then_claims():
     assert state.rt_available is False and state.claim_available is False
 
 
-def test_alt_rt_waits_for_the_mains_own_claim_and_for_time_before_the_reset():
+def test_alt_rt_is_ready_however_close_the_reset_but_not_when_switched_off():
     async def go():
         pool, mons = await _pool(_won, can_claim=(False, False))
         _with_rt(pool, mons, "alt1")
-        main = {"claim": True}
-        helper = AltClaims(pool, reply_timeout=0.5, main_has_claim=lambda: main["claim"])
-        first = helper.farm_ready()  # the main's own slot comes first
-        main["claim"] = False
-        second = helper.farm_ready()
-        pool.sessions["alt1"].state.set_claim_reset(12)  # under 30m: saved
-        third = helper.farm_ready()
+        helper = AltClaims(pool, reply_timeout=0.5)
+        pool.sessions["alt1"].state.set_claim_reset(5)
+        first = helper.farm_ready()
         pool.sessions["alt1"].spec.rules.claims.spend_rt = False
-        pool.sessions["alt1"].state.set_claim_reset(90)
-        fourth = helper.farm_ready()
-        return first, second, third, fourth
+        return first, helper.farm_ready()
 
-    assert asyncio.run(go()) == (False, True, False, False)
+    assert asyncio.run(go()) == (True, False)
+
+
+def test_an_alt_with_a_claim_goes_before_one_that_needs_rt():
+    async def go():
+        pool, mons = await _pool(_won, can_claim=(False, True))
+        sent = _with_rt(pool, mons, "alt1")
+        helper = AltClaims(pool, reply_timeout=0.5, rt_settle=0)
+        first = await helper.claim_for_farm(_record(1, "Reze", 600))
+        second = await helper.claim_for_farm(_record(2, "Makima", 600))
+        return first, second, sent
+
+    first, second, sent = asyncio.run(go())
+    assert (first["account_id"], second["account_id"], sent) == ("alt2", "alt1", ["rt"])
+
+
+def test_a_free_claim_by_an_alt_is_recognised_and_keeps_its_claim():
+    """2026-12-29: "Lucy went to (Free) 💖 kleinam0n" — kleinam0n's own claim."""
+
+    async def go():
+        pool, _ = await _pool(
+            lambda n, _mid: f"(Free) \U0001f496 **{n}** and **Reze** are now married! \U0001f496"
+        )
+        helper = AltClaims(pool, reply_timeout=0.5)
+        got = await helper.claim_for_farm(_record(1, "Reze", 600, free_claim=True))
+        return got, pool.sessions["alt1"].state.claim_available
+
+    got, claim = asyncio.run(go())
+    assert got["account_id"] == "alt1" and claim is True

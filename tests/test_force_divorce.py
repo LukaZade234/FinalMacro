@@ -617,21 +617,16 @@ def test_rt_is_spent_when_there_is_time_to_hunt_with_it():
     assert ok is True
 
 
-def test_rt_is_held_when_the_reset_is_about_to_hand_one_over():
+def test_rt_is_a_slot_however_close_the_claim_reset_is():
+    """The old 30-minute rule is gone (owner, 2026-12-29)."""
     session = ForceDivorceSession()
     session.set_target("Lucy", 271_065, day=_today())
-    ok, why = session.can_divorce(
-        AccountState(claim_available=False, rt_available=True,
-                     next_claim_reset_minutes=12)
-    )
-    assert ok is False
-    assert "saving it for the next cycle" in why
-    # The boundary itself counts as enough time.
-    ok, _ = session.can_divorce(
-        AccountState(claim_available=False, rt_available=True,
-                     next_claim_reset_minutes=fd.RT_MIN_MINUTES_BEFORE_RESET)
-    )
-    assert ok is True
+    for left in (12, 1, None):
+        ok, _ = session.can_divorce(
+            AccountState(claim_available=False, rt_available=True,
+                         next_claim_reset_minutes=left)
+        )
+        assert ok is True
 
 
 def test_a_free_claim_slot_is_never_held_back_by_the_rt_rule():
@@ -1109,6 +1104,7 @@ def test_the_hunt_adds_no_more_than_the_preset_allows():
     engine._stop.clear()
 
     async def _roll_batch(cmd, count, records, index, **_k):
+        engine._force_divorce.note_claimed()
         return count, True, None
 
     engine._roll_us_batch = _roll_batch
@@ -1127,7 +1123,10 @@ def test_a_batch_that_breaks_off_is_finished_before_more_are_added():
 
     async def _roll_batch(cmd, count, records, index, **_k):
         counts.append(count)
-        return (5, False, None) if len(counts) == 1 else (count, len(counts) == 2, None)
+        if len(counts) == 1:
+            return 5, False, None
+        engine._force_divorce.note_claimed()
+        return count, True, None
 
     engine._roll_us_batch = _roll_batch
     engine._stop.clear()
@@ -1147,6 +1146,7 @@ def test_the_usable_bonus_alone_can_close_the_hunt():
 
     async def _roll_batch(cmd, count, records, index, *, us_roll=True, respect_us_stop=True):
         actions.rolls_served += count
+        engine._force_divorce.note_claimed()
         return claimed_after, True, None
 
     engine._roll_us_batch = _roll_batch
@@ -1159,7 +1159,135 @@ def test_the_usable_bonus_alone_can_close_the_hunt():
     assert [c for c in actions.sent if c.startswith("$us")] == []
 
 
-# --- the alt cycle: an alt claims, gives it back, the main claims last --------
+def test_the_hunt_goes_on_when_the_batch_ends_with_the_character_out_again():
+    """2026-12-29: Lucy was claimed at roll 19 of a ``$us 100`` and divorced
+    again on the ``$rt``. The batch ended without her, and the hunt stopped
+    there: 46 minutes unowned with the ``$rt`` unspent."""
+    actions = _HuntActions(stacked=9_000.0, ticks=[True, True])
+    engine, state = _hunting_engine(actions)
+    state.set_rolls_reset(40)
+    batches: list[int] = []
+
+    async def _roll_batch(cmd, count, records, index, **_k):
+        batches.append(count)
+        if len(batches) == 2:
+            engine._force_divorce.note_claimed()
+        return count, True, None  # claimed; the first one is out there again
+
+    engine._roll_us_batch = _roll_batch
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        assert asyncio.run(engine._force_divorce_us_hunt([], 0)) is True
+    assert len(batches) == 2
+
+
+def test_a_stale_usable_count_falls_through_to_the_stack():
+    """Same night: "1 $us roll(s) already usable" was wrong, and ended the hunt."""
+    actions = _HuntActions(stacked=20.0, ticks=[True])
+    engine, state = _hunting_engine(actions)
+    state.rolls_us_bonus = 1
+    batches: list[int] = []
+
+    async def _roll_batch(cmd, count, records, index, **_k):
+        batches.append(count)
+        return (0, False, None) if len(batches) == 1 else (count, False, None)
+
+    engine._roll_us_batch = _roll_batch
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        asyncio.run(engine._force_divorce_us_hunt([], 0))
+    assert actions.tu_calls == 1 and batches == [1, 20]
+
+
+def test_the_first_us_add_waits_after_the_stack_reply():
+    """``$us 100`` in the same second as the bare ``$us`` reply was ignored."""
+    actions = _HuntActions(stacked=20.0, ticks=[True])
+    engine, _ = _hunting_engine(actions)
+    waits: list[tuple[int, float]] = []
+
+    async def _record(seconds, *_a, **_k):
+        waits.append((len([c for c in actions.sent if c.startswith("$us")]), seconds))
+
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_record):
+        asyncio.run(engine._force_divorce_us_hunt([], 0))
+    # One $us sent (the read), then at least 2 s before the add.
+    assert sum(sec for sent, sec in waits if sent == 1) >= 2.0
+
+
+# --- the alt cycle: the main claims first, then the alts, one each ------------
+
+
+def _claiming_handler(engine, state, order):
+    class _Handler:
+        async def claim_record(self, record, *, reason="", allow_rt=False):
+            if state.claim_available is True:
+                state.claim_available = False
+                order.append("main claim")
+            else:
+                state.rt_available = False
+                order.append("main $rt")
+            engine._note_claim_payout("Lucy", {"kakera": 1})
+            return True
+
+    return lambda: _Handler()
+
+
+def test_the_main_claims_first_then_its_rt_then_the_alt():
+    actions = _FarmActions(prompt=_prompt_reply(), result=_result_reply("success"))
+    engine, state, _ = _stored_engine(actions, claim_available=True, rt_available=True)
+    state.next_claim_reset_minutes = 11  # no time limit on $rt
+    session = engine._force_divorce
+    session.set_target("Lucy", day=_today())
+    session.note_divorced()
+    calls = _alt_hooks(engine)
+    order: list[str] = []
+    engine._make_post_roll_handler = _claiming_handler(engine, state, order)
+    seen = []
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        for i in range(3):
+            fields = {"character_name": "Lucy", "can_claim": True, "claimed": False}
+            asyncio.run(engine._force_divorce_roll_check(RollRecord(i, "Lucy", fields), fields, 40))
+            seen.append((list(order), calls["claims"]))
+    assert seen == [
+        (["main claim"], 0),
+        (["main claim", "main $rt"], 0),
+        (["main claim", "main $rt"], 1),
+    ]
+    assert calls["gives"] == [("alt1", "Lucy")]  # no slot left: back to the main
+
+
+def test_an_alt_takes_the_roll_when_the_mains_claim_does_not_land():
+    actions = _FarmActions(prompt=_prompt_reply(), result=_result_reply("success"))
+    engine, state, _ = _stored_engine(actions, claim_available=True)
+    engine._force_divorce.set_target("Lucy", day=_today())
+    engine._force_divorce.note_divorced()
+    calls = _alt_hooks(engine)
+
+    class _Handler:
+        async def claim_record(self, record, *, reason="", allow_rt=False):
+            state.claim_available = False  # "claim blocked by the interval"
+            return True
+
+    engine._make_post_roll_handler = lambda: _Handler()
+    fields = {"character_name": "Lucy", "can_claim": True, "claimed": False}
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        asyncio.run(engine._force_divorce_roll_check(RollRecord(1, "Lucy", fields), fields, 40))
+    assert calls["claims"] == 1
+
+
+def test_a_free_card_is_the_mains_even_with_its_claim_spent():
+    actions = _FarmActions()
+    engine, state, _ = _stored_engine(actions, claim_available=False)
+    engine._force_divorce.set_target("Lucy", day=_today())
+    engine._force_divorce.note_divorced()
+    calls = _alt_hooks(engine)
+    order: list[str] = []
+    engine._make_post_roll_handler = _claiming_handler(engine, state, order)
+    engine._run_force_divorce_step = lambda: asyncio.sleep(0, result=False)
+    fields = {"character_name": "Lucy", "can_claim": True, "claimed": False, "free_claim": True}
+    asyncio.run(engine._force_divorce_roll_check(RollRecord(1, "Lucy", fields), fields, 40))
+    assert len(order) == 1 and calls["claims"] == 0
 
 
 def _alt_hooks(engine, *, ready=True, claim=None, give=True):
@@ -1216,13 +1344,14 @@ def test_the_farm_lets_alts_come_up_before_asking_whether_one_can_claim():
     assert asyncio.run(engine._run_force_divorce_step()) is True
 
 
-def test_an_alt_claims_gives_it_back_and_the_main_divorces_again_on_its_own_slot():
+def test_an_alt_claims_gives_it_back_and_the_main_divorces_again_for_the_next_alt():
     actions = _FarmActions(prompt=_prompt_reply(), result=_result_reply("success"))
-    engine, state, stored = _stored_engine(actions, claim_available=True)
+    engine, state, stored = _stored_engine(actions, claim_available=False)
     session = engine._force_divorce
     session.set_target("Lucy", 271_065, day=_today())
     session.note_divorced()
     calls = _alt_hooks(engine)
+    engine.alt_fd_ready = lambda: True  # another alt still has a claim
     fields = {"character_name": "Lucy", "can_claim": True, "claimed": False}
     record = RollRecord(message_id=1, character_name="Lucy", fields=fields)
 
@@ -1231,12 +1360,12 @@ def test_an_alt_claims_gives_it_back_and_the_main_divorces_again_on_its_own_slot
     assert outcome.claimed is True and outcome.stop is False
     assert calls["gives"] == [("alt1", "Lucy")]
     assert session.alt_cycles == 1 and session.kakera_banked == 600_000
-    # Back with the main, then straight out again on the main's slot.
+    # Back with the main, then straight out again for the next alt.
     assert actions.sent == ["$forcedivorce Lucy"] and session.phase == fd.HUNTING
     assert stored["force_divorce"]["held_by"] == ""
 
 
-def test_the_main_claims_when_no_alt_gets_it():
+def test_a_main_claim_that_misses_is_offered_to_the_alts():
     actions = _FarmActions()
     engine, state, _ = _stored_engine(actions, claim_available=True)
     session = engine._force_divorce
@@ -1263,7 +1392,7 @@ def test_a_failed_give_keeps_it_held_and_nothing_is_divorced_until_it_is_back():
         harem=_harem_reply(top="Reze", entries=[{"name": "Reze", "kakera": 1}]),
         prompt=_prompt_reply(), result=_result_reply("success"),
     )
-    engine, _, stored = _stored_engine(actions, claim_available=True)
+    engine, _, stored = _stored_engine(actions, claim_available=False)
     session = engine._force_divorce
     session.set_target("Lucy", day=_today())
     session.note_divorced()
@@ -1390,11 +1519,12 @@ def test_the_main_divorces_it_straight_from_the_alt_that_claimed_it():
     """2026-11-06: "Lucy belongs to @alt, do you want to force the divorce?" —
     the main can divorce an alt's character, so the $give back is skipped."""
     actions = _FarmActions(prompt=_prompt_reply(owner_id="555"), result=_result_reply("success"))
-    engine, _state, stored = _stored_engine(actions, claim_available=True)
+    engine, _state, stored = _stored_engine(actions, claim_available=False)
     session = engine._force_divorce
     session.set_target("Lucy", 271_065, day=_today())
     session.note_divorced()
     calls = _alt_hooks(engine)
+    engine.alt_fd_ready = lambda: True  # another alt still has a claim
     engine.alt_user_id = lambda acc: 555 if acc == "alt1" else None
     fields = {"character_name": "Lucy", "can_claim": True, "claimed": False}
 

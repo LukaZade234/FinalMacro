@@ -113,10 +113,10 @@ def test_us_is_main_only():
     assert not any(coord.may_roll_us(acc) for acc in coord.alts)
 
 
-def test_force_divorce_alts_in_order_then_main_last():
+def test_force_divorce_main_first_then_alts_in_order():
     coord = _coord()
     ready = {"main", "a1", "a3"}
-    assert coord.force_divorce_claimers(lambda acc: acc in ready) == ["a1", "a3", "main"]
+    assert coord.force_divorce_claimers(lambda acc: acc in ready) == ["main", "a1", "a3"]
     # Main without a slot: alts only, the caller must not divorce for nothing.
     assert coord.force_divorce_claimers(lambda acc: acc == "a2") == ["a2"]
 

@@ -33,13 +33,6 @@ from typing import Any
 
 from macro.wishlist import normalize_wishlist_name
 
-# A claim slot bought with ``$rt`` still needs rolls to find the character
-# again, so a reset is only worth spending when there is time to hunt with it.
-# Under this, the free slot at the next claim reset arrives sooner than the
-# hunt would finish, and holding the ``$rt`` for the next cycle is strictly
-# better than burning it now.
-RT_MIN_MINUTES_BEFORE_RESET = 30
-
 # Phases, in the order one cycle runs through them.
 IDLE = "idle"          # armed, waiting for a claim slot
 DIVORCING = "divorcing"  # $forcedivorce sent, prompt not yet confirmed
@@ -209,7 +202,6 @@ class ForceDivorceSession:
         state: Any,
         *,
         allow_rt: bool = True,
-        rt_min_minutes: int = RT_MIN_MINUTES_BEFORE_RESET,
         alt_slot: bool = False,
     ) -> tuple[bool, str]:
         """Whether to force-divorce right now, and why not when the answer is no.
@@ -218,10 +210,9 @@ class ForceDivorceSession:
         character is exposed the moment it is divorced, and a slot that is not
         already in hand may not arrive for an hour.
 
-        An unspent ``$rt`` counts as a slot — that is what lets a cycle start
-        again the moment the last one banks — but only with ``rt_min_minutes``
-        left before the claim reset, since a reset bought with no time to
-        re-roll the character is a reset wasted.
+        An unspent ``$rt`` counts as a slot, however close the claim reset is:
+        it is only sent once the character has rolled, so a hunt that runs into
+        the reset still has it (and the new claim) in hand.
         """
         if self.phase == STOPPED:
             return False, "session stopped"
@@ -233,18 +224,11 @@ class ForceDivorceSession:
         # ("Lucy belongs to @alt, do you want to force the divorce?"), so the
         # same slots decide; with none left, the alt gives it back instead.
         if alt_slot:
-            # An alt with a claim in hand is a slot too: that alt claims the
-            # target on this cycle, and the main's own slot is the fallback.
+            # An alt with a claim in hand is a slot too, once the main's are spent.
             return True, ""
         if getattr(state, "claim_available", None) is True:
             return True, ""
         if allow_rt and getattr(state, "rt_available", None) is True:
-            left = getattr(state, "next_claim_reset_minutes", None)
-            if left is not None and int(left) < int(rt_min_minutes):
-                return False, (
-                    f"$rt is available but the claim reset is {int(left)}m away "
-                    f"(under {int(rt_min_minutes)}m) — saving it for the next cycle"
-                )
             return True, ""
         return False, "no claim slot and no $rt — would leave the character exposed"
 

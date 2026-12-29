@@ -4233,8 +4233,6 @@ class AppBridge(QObject):
                 pool,
                 log=self._append_activity_log,
                 farm_active=lambda: self._engine is not None and self._engine.force_divorce_active,
-                # An alt's $rt comes after the main's own claim in the farm.
-                main_has_claim=lambda: self._macro_state.claim_available is True,
             )
             self._alt_claims = alt_claims
             alt_rolls = AltRolls(
@@ -4304,7 +4302,7 @@ class AppBridge(QObject):
                 result = await pool.give_to_main(account_id, character=character, why="force divorce")
                 return bool(result.ok)
 
-            # Force-divorce alt cycles: one per alt with a claim, before the main's.
+            # Force-divorce alt cycles: one per alt with a claim, after the main's.
             self._engine.alt_fd_ready = alt_claims.farm_ready
             self._engine.alt_fd_settle = lambda: pool.first_tries(FARM_WAIT_SEC)
             self._engine.alt_fd_claim = alt_claims.claim_for_farm

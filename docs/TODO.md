@@ -420,6 +420,12 @@ Solver/calculator pickup order is the **Unlock path** waves 1 and 4 (and `$bw` i
   (in the account's daily blob) records `owned` at both edges of the exposure
   window, and an outstanding name missing from the page is claimed back before
   any new cycle starts.
+- **Main first, no 30-minute `$rt` limit, and a hunt that doesn't quit**
+  (2026-12-29, from a live run). The main's claim and `$rt` go before the alts;
+  the hunt carries on after a claim that already led to the next divorce (it
+  used to stop, leaving Lucy unowned with the `$rt` unspent); the first `$us N`
+  waits 2 s after the stack reply; an alt's "(Free)" claim is recognised. Not
+  seen live yet.
 - **Still open:** Classic's Run page has the button but not the farm status
   block.
 

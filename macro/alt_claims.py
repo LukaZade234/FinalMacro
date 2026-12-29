@@ -24,11 +24,9 @@ on, its Claims source includes the main's rolls, and its own ``$tu`` said it
 can claim. Never a perk-6 free claim: that green button is the roller's.
 
 **``$rt`` in the force-divorce farm** (Claims › "Spend $rt"): an alt whose
-claim is spent but whose ``$rt`` is ready is one more alt cycle. Only when
-the main has no claim of its own (the main's own slot comes first, and its
-``$rt`` stays for its wishes), and only with at least
-``RT_MIN_MINUTES_BEFORE_RESET`` left before the alt's claim reset, the same
-rule the main keeps. The alt sends ``$rt`` when the target rolls; Mudae
+claim is spent but whose ``$rt`` is ready is one more alt cycle. The engine
+asks the alts only once the main's claim and ``$rt`` are spent, and alts with a
+claim in hand go before those needing ``$rt``. The alt sends ``$rt`` when the target rolls; Mudae
 confirms with a tick on the command and nothing else, and without the tick
 the alt's ``$tu`` decides.
 
@@ -44,7 +42,6 @@ import time
 from typing import Any, Callable
 
 from macro.alt_rules import SOURCE_BOTH, SOURCE_MAIN
-from macro.force_divorce import RT_MIN_MINUTES_BEFORE_RESET
 from macro.live_clock import remaining_minutes
 from macro.rt_manager import apply_rt_response
 from macro.post_roll import RollRecord, records_within_claim_timer, roll_total_kakera
@@ -99,12 +96,9 @@ class AltClaims:
         log: Callable[[str], None] | None = None,
         reply_timeout: float = CLAIM_REPLY_TIMEOUT_SEC,
         farm_active: Callable[[], bool] | None = None,
-        main_has_claim: Callable[[], bool] | None = None,
         rt_settle: float = RT_SETTLE_SEC,
     ) -> None:
         self._pool = pool
-        # The main's own claim comes before an alt's $rt in the farm.
-        self._main_has_claim = main_has_claim or (lambda: False)
         self._rt_settle = rt_settle
         # True while the main runs the force-divorce farm: alts with Claims ›
         # Force divorce on keep their claims for the farm's alt cycles.
@@ -154,19 +148,7 @@ class AltClaims:
 
     def _rt_slot(self, session: Any) -> bool:
         """The alt's ``$rt`` may buy it a farm claim right now."""
-        if not session.spec.rules.claims.spend_rt or session.state.rt_available is not True:
-            return False
-        try:
-            if self._main_has_claim():
-                return False
-        except Exception:  # noqa: BLE001
-            return False
-        state = session.state
-        left = remaining_minutes(getattr(state, "claim_reset_at", "") or "")
-        if left is None:
-            left = state.next_claim_reset_minutes
-        # Unknown is not "plenty": a reset bought just before the claim reset is wasted.
-        return left is not None and int(left) >= RT_MIN_MINUTES_BEFORE_RESET
+        return bool(session.spec.rules.claims.spend_rt) and session.state.rt_available is True
 
     def own_rt_ready(self, session: Any) -> bool:
         """The alt's ``$rt`` may buy one more claim on its own rolls."""
@@ -215,7 +197,7 @@ class AltClaims:
         """One alt claims the farm's target; the engine gives it back.
 
         Returns ``{"account_id", "name", "kakera", "spheres"}`` or ``None``
-        (the main's own slot is then the fallback). Nothing is queued for the
+        when none could. Nothing is queued for the
         batch-end give: the target goes back at once, before the next divorce.
         """
         return await self._claim_one(record, "$forcedivorce alt cycle", farm=True)
@@ -271,8 +253,15 @@ class AltClaims:
         coordinator = self._pool.coordinator
         key = claim_key(record.message_id)
         eligible = self._farm_eligible if farm else self._eligible
+
+        def claim_in_hand(acc: str) -> bool:
+            return eligible(acc) and self._pool.sessions[acc].state.claim_available is True
+
         while True:
-            owner = coordinator.assign(key, eligible, alts_only=True)
+            # A claim in hand is quicker than one an $rt has to buy first.
+            owner = coordinator.assign(key, claim_in_hand, alts_only=True)
+            if owner is None:
+                owner = coordinator.assign(key, eligible, alts_only=True)
             if owner is None:
                 return None
             result = await self._claim(owner, record, reason, farm=farm)
@@ -337,7 +326,8 @@ class AltClaims:
             if winner not in names:
                 self._log(f"Alts: {name} went to {parsed.fields.get('winner') or 'someone else'}")
                 return None
-            session.state.claim_available = False
+            if not record.fields.get("free_claim"):
+                session.state.claim_available = False
             gained = parsed.fields.get("kakera")
             if gained and session.state.kakera_stock is not None:
                 # The claim's payout is the alt's: keep its stock current.

@@ -552,6 +552,12 @@ class RollCycleEngine:
     def force_divorce_active(self) -> bool:
         return self._force_divorce is not None and self._force_divorce.active
 
+    def _main_fd_slot(self) -> bool:
+        """The main can claim the farm's target itself: a claim, or its ``$rt``."""
+        if self._state.claim_available is True:
+            return True
+        return bool(self._config.character_claim.auto_use_rt) and self._state.rt_available is True
+
     def _alt_fd_ready(self) -> bool:
         if self.alt_fd_ready is None:
             return False
@@ -921,7 +927,12 @@ class RollCycleEngine:
         a divorce has already happened and the hour's own rolls did not close
         it. That cannot burn the stack casually: it is only ever reached after
         a divorce this mode chose to make, which it only makes with a claim
-        slot in hand. Returns True when the target was claimed.
+        slot in hand. Returns True when the target was claimed at least once.
+
+        A claim starts the next cycle on the spot, so a batch can end with the
+        character claimed *and* divorced again, and the hunt then goes on.
+        Stopping at the first claim left Lucy unowned for the rest of the hour
+        with an ``$rt`` still in hand (2026-12-29).
 
         Rolls already moved off the stack are spent before any are added, since
         the usable bonus expires at the rolls reset either way.
@@ -931,18 +942,14 @@ class RollCycleEngine:
             return False
         if session.phase != force_divorce.HUNTING:
             return False
-        allow_rt = bool(self._config.character_claim.auto_use_rt)
-        if (
-            self._state.claim_available is not True
-            and not (allow_rt and self._state.rt_available is True)
-            and not self._alt_fd_ready()
-        ):
+        if not self._main_fd_slot() and not self._alt_fd_ready():
             self._log("$forcedivorce: no claim slot left — not spending $us this hour")
             return False
 
         target = session.target.name if session.target else "the target"
         cmd = self._config.normalized_roll_command()
         margin = max(0, self._config.us_reset_margin_minutes)
+        claimed_any = False
 
         # Rolls already moved off the stack come first. Mudae spends the ``$us``
         # bonus before anything else, and the bonus is wiped at the rolls reset
@@ -965,13 +972,18 @@ class RollCycleEngine:
                 us_roll=True,
             )
             roll_index += done
-            if claimed:
-                return True
+            claimed_any = claimed
+            if session.phase != force_divorce.HUNTING:
+                return claimed_any
             if halt:
                 self._log_us_halt(halt)
-                return False
-            if done < usable_now or self._stop.is_set():
-                return False
+                return claimed_any
+            if self._stop.is_set():
+                return claimed_any
+            if done < usable_now and not await self.run_tu():
+                # A short batch is often just a stale count; $tu puts it right,
+                # and the stack below is still there to hunt with.
+                return claimed_any
 
         # The farm reaches the stack read straight off the back of another
         # command -- usually the $mmk= that decided the target. Mudae ignores a
@@ -985,10 +997,10 @@ class RollCycleEngine:
                 f"$forcedivorce: no answer to {self._config.prefix}us after "
                 f"{_US_STACK_READ_ATTEMPTS} tries — cannot hunt this hour"
             )
-            return False
+            return claimed_any
         if stack < 1:
             self._log("$forcedivorce: nothing on the $us stack to hunt with")
-            return False
+            return claimed_any
 
         if usable_now <= 0:
             self._log(
@@ -996,12 +1008,18 @@ class RollCycleEngine:
                 "— hunting rather than leaving it unowned"
             )
         self._state.us_stacked = stack
+        # Mudae ignores a ``$us N`` sent right on top of its reply to the bare
+        # ``$us`` (2026-12-29, and most hunts before it): the same wait as $us mode.
+        await self._sleep(self._config.us_read_before_add_delay())
 
         failed_adds = 0
         short_batches = 0
         leftover = 0  # added rolls still unspent after a batch broke off
         while session.phase == force_divorce.HUNTING and (stack >= 1 or leftover > 0):
             if self._stop.is_set():
+                break
+            if not self._main_fd_slot() and not self._alt_fd_ready():
+                self._log("$forcedivorce: no claim slot left — stopping the hunt")
                 break
             reset_m = self._state.rolls_reset_minutes
             if reset_m is not None and reset_m <= margin:
@@ -1038,8 +1056,9 @@ class RollCycleEngine:
                 us_roll=True,
             )
             roll_index += done
-            if claimed:
-                return True
+            claimed_any = claimed_any or claimed
+            if session.phase != force_divorce.HUNTING:
+                break
             if halt:
                 self._log_us_halt(halt)
                 break
@@ -1068,7 +1087,7 @@ class RollCycleEngine:
                     f"$forcedivorce: hunt ended with {stack:g} $us still stacked "
                     f"— {target} is still unowned"
                 )
-        return False
+        return claimed_any
 
     async def _force_divorce_roll_check(
         self,
@@ -1122,21 +1141,37 @@ class RollCycleEngine:
 
         self._state.phase = MacroPhase.POST_ROLL
         self._notify()
-        if self._alt_fd_ready() and self.alt_fd_claim is not None:
+        # The main first, with its claim or its $rt: its bonuses pay more than
+        # an alt's, and nobody knows how often the character will roll.
+        claimed = False
+        if self._main_fd_slot() or fields.get("free_claim") or not self._alt_fd_ready():
+            self._log(f"$forcedivorce: {name} rolled — claiming")
+            # ``allow_rt`` on purpose: a reset in hand is exactly the slot this
+            # cycle was started on, and the preset's own claim rules (min kakera,
+            # final hour, even ``enabled``) have no say over the farm's target.
+            claimed = await self._make_post_roll_handler().claim_record(
+                record,
+                reason="$forcedivorce target",
+                allow_rt=True,
+            )
+            if (
+                session.phase == force_divorce.HUNTING
+                and record.fields.get("claimed")
+                and username_matches_own(
+                    str(record.fields.get("owner") or ""), self._state.own_usernames
+                )
+            ):
+                # Claimed, only Mudae's message was lost: the payout is unknown.
+                self._note_claim_payout(name, {})
+        if (
+            session.phase == force_divorce.HUNTING
+            and not record.fields.get("claimed")
+            and self._alt_fd_ready()
+        ):
             outcome = await self._force_divorce_alt_cycle(record, rolls_left)
             if outcome is not None:
                 return outcome
-            self._log(f"$forcedivorce: no alt got {name} — the main claims it")
-        self._log(f"$forcedivorce: {name} rolled — claiming")
-        # ``allow_rt`` on purpose: a reset in hand is exactly the slot this
-        # cycle was started on, and the preset's own claim rules (min kakera,
-        # final hour, even ``enabled``) have no say over the farm's target.
-        claimed = await self._make_post_roll_handler().claim_record(
-            record,
-            reason="$forcedivorce target",
-            allow_rt=True,
-        )
-        if not claimed and session.phase == force_divorce.HUNTING and record.fields.get("claimed"):
+        if session.phase == force_divorce.HUNTING and record.fields.get("claimed"):
             # Claimed under the main's nose. If it was one of our alts (an
             # alt claim whose reply was missed), it is held, not lost.
             holder = await self._find_alt_holder(name)
@@ -1166,12 +1201,12 @@ class RollCycleEngine:
     async def _force_divorce_alt_cycle(
         self, record: RollRecord, rolls_left: Any
     ) -> _RollOutcome | None:
-        """An alt claims the target, gives it back, and the next cycle starts.
+        """An alt claims the target, and the next cycle starts.
 
-        Each alt with a claim gets one cycle per reset, in turn order, before
-        the main's own (``ChannelCoordinator.force_divorce_claimers``), so the
-        reset still ends with the main holding it. ``None`` when no alt got
-        it: the caller falls back to the main's slot.
+        Each alt with a claim gets one cycle per reset, in turn order, once the
+        main's claim and ``$rt`` are spent. With no slot left the alt gives it
+        back, so the reset still ends with the main holding it. ``None`` when
+        no alt got it.
         """
         session = self._force_divorce
         if session is None or session.target is None or self.alt_fd_claim is None:
@@ -1180,7 +1215,7 @@ class RollCycleEngine:
         self._log(f"$forcedivorce: {name} rolled — an alt claims it (alt cycle)")
         try:
             got = await self.alt_fd_claim(record)
-        except Exception as exc:  # noqa: BLE001 - fall back to the main's slot
+        except Exception as exc:  # noqa: BLE001 - the hunt goes on
             self._log(f"$forcedivorce: alt claim failed ({exc})")
             got = None
         if not got:

@@ -52,6 +52,12 @@ def strip_free_claim_marker(name: str | None) -> str | None:
     return stripped or name
 
 
+def _strip_free_winner(name: str) -> str:
+    """``(Free) 💖 kleinam0n`` → ``kleinam0n`` (seen 2026-12-29, an alt's claim)."""
+    stripped = strip_free_claim_marker(name) or name
+    return stripped.removeprefix("💖").strip() or name
+
+
 def parse_claim_kakera(content: str) -> tuple[int | None, list[dict[str, Any]]]:
     """Sum all claim kakera lines (e.g. Emerald + Bronze wish bonuses)."""
     bonuses: list[dict[str, Any]] = []
@@ -123,13 +129,13 @@ def _parse_claim_participants(content: str) -> tuple[str | None, str | None]:
     marriage = _MARRIAGE_RE.search(content)
     if marriage:
         return (
-            strip_markdown(marriage.group(1)).strip(),
+            _strip_free_winner(strip_markdown(marriage.group(1)).strip()),
             strip_free_claim_marker(strip_markdown(marriage.group(2)).strip()),
         )
 
     names = extract_claim_names(content)
     if len(names) >= 2:
-        return names[0], strip_free_claim_marker(names[1])
+        return _strip_free_winner(names[0]), strip_free_claim_marker(names[1])
     return None, None
 
 

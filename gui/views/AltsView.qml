@@ -811,7 +811,7 @@ Item {
                             checked: root.rules ? root.rules.claims.force_divorce : false
                             onToggled: function(on) { root.setPart("claims", "force_divorce", on) }
                         }
-                        Hint { text: "Main divorces → this alt claims (Emerald IV payout; the keys stay on the character) → gives it back → the main's own cycle. Alts take this in turn order; the character always ends with the main." }
+                        Hint { text: "Once the main's own claim and $rt are used: main divorces → this alt claims (Emerald IV payout; the keys stay on the character) → next alt, in turn order. The last alt gives the character back, so it always ends with the main." }
                         SwitchRow {
                             text: "Spend $rt on a force-divorce cycle"
                             checked: root.rules ? root.rules.claims.spend_rt : false

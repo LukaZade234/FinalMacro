@@ -423,10 +423,18 @@ prompt at all, so nothing was divorced that hour.
 **Cycling on `$rt`.** The moment a claim lands, the next cycle starts — not at
 the top of the next hour. The rolls left in the current hour are what the new
 cycle hunts with, so waiting until they are spent wastes the chance the `$rt`
-was worth. A reset is only spent with at least
-`RT_MIN_MINUTES_BEFORE_RESET` (30) minutes left before the claim reset: below
-that the free slot arrives sooner than the hunt would finish, so holding the
-`$rt` for the next cycle is strictly better than burning it now.
+was worth. There is no time limit before the claim reset (a 30-minute one was
+removed 2026-12-29, owner's call): `$rt` is only sent once the character has
+rolled, so a hunt that runs into the reset has lost nothing.
+
+**The hunt goes on while the character is out there.** A claim mid-batch starts
+the next cycle at once, so a `$us` batch can end claimed *and* divorced again.
+Until 2026-12-29 the hunt stopped at the first claim, which left Lucy unowned
+for the rest of the hour with the `$rt` unspent. A wrong "already usable" `$us`
+count is now settled with `$tu` instead of ending the hunt.
+
+**`$us N` waits after the bare `$us` reply** (`us_read_before_add_delay`, 2 s or
+more, as in `$us` mode). Sent in the same second, Mudae usually ignores it.
 
 **Two parsers exist because of this feature, and both fixed live bugs.** The
 `$mmk=` page and the `$forcedivorce` prompt were each being misread — the harem
@@ -2846,10 +2854,15 @@ Built (`macro/roll_cycle.py` `_force_divorce_alt_cycle`, `macro/alt_claims.py`
 - **An alt's claim is a slot.** The main may divorce when it has a claim or an
   `$rt`, *or* when an alt with Claims › Force divorce on has a claim (or a
   usable `$rt`).
-- **Alts first, the main last.** When the target rolls, the first such alt in
-  turn order claims it. If no alt gets it, the main's own slot claims it.
+- **The main first, then the alts** (2026-12-29; it was the other way round).
+  When the target rolls the main claims it, with its claim and then its `$rt`:
+  its bonuses pay more (24.7M against 20.4M for the same Lucy), and nobody
+  knows how often the target will roll. After that each alt takes one, in turn
+  order: alts with a claim in hand, then alts with an `$rt`. If the main's
+  claim doesn't land, an alt takes that same roll. A free (🆓) card is the
+  main's even with its claim spent, since it uses no slot.
 - **Divorced straight from the alt.** If another slot is left after the alt's
-  claim (another alt, or the main's claim or `$rt`), the main sends
+  claim (another alt, or its `$rt`), the main sends
   `$forcedivorce <target>` while the alt still owns it. It confirms only if the
   prompt names that alt as the owner (`alt_user_id`). If the prompt names
   anyone else, the macro doesn't confirm and the farm stops. The target is
@@ -2878,10 +2891,8 @@ Built (`macro/roll_cycle.py` `_force_divorce_alt_cycle`, `macro/alt_claims.py`
   saying "divorced" with the target missing from the main's harem asks each
   alt's `$mmk=` before hunting.
 - **An alt's own `$rt`** (Claims › "Spend the alt's $rt too"). An alt whose
-  claim is spent but whose `$rt` is ready counts as one more slot. This needs
-  two things: the main has no claim of its own (the main's slot comes first,
-  and the main's `$rt` stays for its wishes), and at least 30 minutes left
-  before the alt's claim reset, the rule the main follows. When the target
+  claim is spent but whose `$rt` is ready counts as one more slot, once the
+  main's claim and `$rt` are spent. No time limit before the reset. When the target
   rolls, the alt sends `$rt`. A tick on the command is Mudae's only answer;
   without it, the alt's `$tu` decides. Then the alt claims and gives the
   character back as usual (`macro/alt_claims.py` `_rt_slot`, `_use_rt`).

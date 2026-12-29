@@ -166,14 +166,10 @@ class ChannelCoordinator:
     def force_divorce_claimers(self, ready: Callable[[str], bool]) -> list[str]:
         """Who claims the target this reset, in order.
 
-        Each alt with a claim in hand gets one cycle, in turn order, and the
-        main claims last, so the character always ends the reset with the main.
-        The main is included only when ``ready`` says it has a slot.
+        The main first (its bonuses pay more, and nobody knows how often the
+        character will roll), then each alt with a claim, in turn order.
         """
-        order = [acc for acc in self._alts if ready(acc)]
-        if ready(self.main_id):
-            order.append(self.main_id)
-        return order
+        return [acc for acc in (self.main_id, *self._alts) if ready(acc)]
 
     # ---- command lane ----------------------------------------------------
 
