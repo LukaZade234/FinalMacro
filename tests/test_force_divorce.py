@@ -1144,7 +1144,7 @@ def test_the_usable_bonus_alone_can_close_the_hunt():
     state.rolls_us_bonus = 5
     claimed_after = 3
 
-    async def _roll_batch(cmd, count, records, index, *, us_roll=True, respect_us_stop=True):
+    async def _roll_batch(cmd, count, records, index, **_k):
         actions.rolls_served += count
         engine._force_divorce.note_claimed()
         return claimed_after, True, None
@@ -1213,6 +1213,90 @@ def test_the_first_us_add_waits_after_the_stack_reply():
         asyncio.run(engine._force_divorce_us_hunt([], 0))
     # One $us sent (the read), then at least 2 s before the add.
     assert sum(sec for sent, sec in waits if sent == 1) >= 2.0
+
+
+def _reset_in(state, seconds):
+    from datetime import timedelta
+
+    from mudae.clock import utc_now
+
+    # Estimates snap to the whole minute, so pin the clock's own answer instead.
+    end = utc_now() + timedelta(seconds=seconds)
+    return patch(
+        "macro.roll_cycle.seconds_until_rolls_reset_estimate",
+        lambda _at: (end - utc_now()).total_seconds(),
+    )
+
+
+def test_the_hunt_stops_at_the_rolls_reset():
+    """2026-12-29: a hunt begun at 01:57 rolled on past 02:00, adding $us 20
+    after $us 20, while the new hour's 244 rolls waited."""
+    actions = _HuntActions(stacked=9_000.0, ticks=[True] * 5)
+    engine, state = _hunting_engine(actions)
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep), _reset_in(state, 5):
+        assert asyncio.run(engine._force_divorce_us_hunt([], 0)) is False
+    assert engine._batch_cut_at_reset is True
+    assert not [c for c in actions.sent if c.startswith("$us ")]
+
+
+def test_a_running_us_batch_is_cut_at_the_reset():
+    actions = _HuntActions(stacked=9_000.0, ticks=[True] * 5)
+    engine, state = _hunting_engine(actions)
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep), patch(
+        "macro.roll_cycle.seconds_until_rolls_reset_estimate",
+        lambda _at: 100 - 10 * actions.rolls_served,
+    ):
+        asyncio.run(engine._force_divorce_us_hunt([], 0))
+    assert [c for c in actions.sent if c.startswith("$us ")] == ["$us 40"]
+    assert actions.rolls_served == 10 and engine._batch_cut_at_reset is True
+
+
+def test_after_the_cut_the_new_hours_rolls_are_used():
+    engine, state = _farm_engine(_FarmActions())
+    engine._force_divorce.set_target("Lucy", 271_065, day=_today())
+    engine._force_divorce.note_divorced()
+    order: list[str] = []
+
+    async def _ok(*_a, **_k):
+        return True
+
+    async def _none(*_a, **_k):
+        return None
+
+    async def _tu():
+        order.append("tu")
+        state.rolls_left = 0 if order.count("tu") == 1 else 244
+        return True
+
+    async def _step():
+        return False
+
+    async def _hunt(_records, _index):
+        order.append("hunt")
+        engine._batch_cut_at_reset = True
+        return False
+
+    async def _past():
+        order.append("past reset")
+        return True
+
+    async def _segment(*_a, normal_rolls=0, **_k):
+        order.append(f"hourly {normal_rolls}")
+        engine._stop.set()
+        return 1, False, 1
+
+    engine._restore_connection_for_notifications = _ok
+    engine._refresh_perk8_status = engine._run_priority_pause = _none
+    engine._maybe_refresh_perk8_status = engine._maybe_play_daily_minigames = _none
+    engine.run_tu, engine._run_force_divorce_step = _tu, _step
+    engine._force_divorce_us_hunt, engine._wait_past_reset_after_cut = _hunt, _past
+    engine._roll_hourly_normal_segment = _segment
+    engine._stop.clear()
+    with patch("macro.roll_cycle.asyncio.sleep", new=_fast_sleep):
+        asyncio.run(engine._run_cycle())
+    assert order[:5] == ["tu", "hunt", "past reset", "tu", "hourly 244"]
 
 
 # --- the alt cycle: the main claims first, then the alts, one each ------------

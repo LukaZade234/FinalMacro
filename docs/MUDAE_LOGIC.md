@@ -433,6 +433,12 @@ Until 2026-12-29 the hunt stopped at the first claim, which left Lucy unowned
 for the rest of the hour with the `$rt` unspent. A wrong "already usable" `$us`
 count is now settled with `$tu` instead of ending the hunt.
 
+**The hunt ends at the rolls reset** (2026-12-29). It stops just short of it,
+waits it out, asks `$tu` and goes on with the new hour's own rolls. It used to
+check the minutes from the last `$tu`, which never move, so a hunt begun at
+01:57 rolled past 02:00 on `$us 20`s. Batches near the reset are sized to the
+time left, and are back to full size after it.
+
 **`$us N` waits after the bare `$us` reply** (`us_read_before_add_delay`, 2 s or
 more, as in `$us` mode). Sent in the same second, Mudae usually ignores it.
 

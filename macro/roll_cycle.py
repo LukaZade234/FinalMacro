@@ -113,6 +113,11 @@ _US_ADD_SETTLE_SEC = 1.0  # pause after $us N before the first $wa
 # old 20 must be rollable before it. $us rolls run at about 2.1 s each (3 s for
 # the slow ones); 4 s leaves room for kakera clicks.
 _US_SEC_PER_ROLL = 4.0
+# The farm's hunt is cut at the reset anyway, and a few wiped rolls cost less
+# than leaving the character out: it plans at close to the real pace. With less
+# than this left, adding rolls (the send, the tick, a pause) isn't worth it.
+_HUNT_SEC_PER_ROLL = 2.5
+_HUNT_MIN_WINDOW_SEC = 10.0
 # $forcedivorce is a two-step exchange: the command, then a plain "y".
 _FORCE_DIVORCE_PROMPT_TIMEOUT_SEC = 12.0
 _FORCE_DIVORCE_RESULT_TIMEOUT_SEC = 12.0
@@ -951,7 +956,6 @@ class RollCycleEngine:
 
         target = session.target.name if session.target else "the target"
         cmd = self._config.normalized_roll_command()
-        margin = max(0, self._config.us_reset_margin_minutes)
         claimed_any = False
 
         # Rolls already moved off the stack come first. Mudae spends the ``$us``
@@ -973,9 +977,12 @@ class RollCycleEngine:
                 session_records,
                 roll_index,
                 us_roll=True,
+                cut_at_reset=True,
             )
             roll_index += done
             claimed_any = claimed
+            if self._batch_cut_at_reset:
+                return claimed_any
             if session.phase != force_divorce.HUNTING:
                 return claimed_any
             if halt:
@@ -1024,15 +1031,18 @@ class RollCycleEngine:
             if not self._main_fd_slot() and not self._alt_fd_ready():
                 self._log("$forcedivorce: no claim slot left — stopping the hunt")
                 break
-            reset_m = self._state.rolls_reset_minutes
-            if reset_m is not None and reset_m <= margin:
-                # Rolls added this close to the reset are wiped unspent.
-                self._log("$forcedivorce: rolls reset is due — stopping the hunt")
+            # On the live clock: the minutes from the last $tu never move, and
+            # a hunt that trusted them rolled on past the reset with $us 20s
+            # instead of the new hour's own rolls (2026-12-29).
+            left = seconds_until_rolls_reset_estimate(self._state.rolls_reset_at)
+            if left is not None and left <= _HUNT_MIN_WINDOW_SEC:
+                self._batch_cut_at_reset = True
+                self._log("$forcedivorce: rolls reset is due — the hunt goes on with the new hour's rolls")
                 break
             # A claim mid-batch starts the next cycle on the spot (see
             # ``_force_divorce_roll_check``), so the rest of the batch hunts for
             # it; after the last cycle the rest is simply rolled out.
-            request = 0 if leftover else self._us_request(stack)
+            request = 0 if leftover else self._us_request(stack, hunting=True)
             usable = leftover or await self._add_us_batch(request)
             leftover = 0
             if usable <= 0:
@@ -1057,9 +1067,12 @@ class RollCycleEngine:
                 session_records,
                 roll_index,
                 us_roll=True,
+                cut_at_reset=True,
             )
             roll_index += done
             claimed_any = claimed_any or claimed
+            if self._batch_cut_at_reset:
+                break
             if session.phase != force_divorce.HUNTING:
                 break
             if halt:
@@ -1078,7 +1091,7 @@ class RollCycleEngine:
             ):
                 break
             leftover = int(self._state.rolls_us_bonus or 0)
-        if session.phase == force_divorce.HUNTING:
+        if session.phase == force_divorce.HUNTING and not self._batch_cut_at_reset:
             if stack < 1:
                 self._log(
                     f"$forcedivorce: {target} did not spawn before the stack ran out"
@@ -1986,7 +1999,15 @@ class RollCycleEngine:
                         # the exposure before the refill, so hunt before
                         # settling in to wait an hour with the account's most
                         # valuable character sitting unowned.
-                        if await self._force_divorce_us_hunt([], roll_index):
+                        hunted = await self._force_divorce_us_hunt([], roll_index)
+                        if self._batch_cut_at_reset:
+                            self._batch_cut_at_reset = False
+                            if self._stop.is_set() or not await self._wait_past_reset_after_cut():
+                                break
+                            tu_fresh = False
+                            continue
+                        # Hourly rolls again: a $tu inside the hunt saw the reset.
+                        if hunted or int(self._state.rolls_left or 0) > 0:
                             tu_fresh = False
                             continue
                         await self._alts_only_session()
@@ -2025,6 +2046,12 @@ class RollCycleEngine:
                         continue
                     if await self._force_divorce_us_hunt(session_records, roll_index):
                         claimed = True
+                    if self._batch_cut_at_reset:
+                        self._batch_cut_at_reset = False
+                        if self._stop.is_set() or not await self._wait_past_reset_after_cut():
+                            break
+                        tu_fresh = False
+                        continue
                     remaining = int(self._state.rolls_left or 0)
                     if done == 0 and not claimed and remaining <= 0:
                         await self._maybe_auto_kakera_loot(at="hour_end")
@@ -3751,14 +3778,18 @@ class RollCycleEngine:
                 await self._sleep(_US_STACK_RETRY_PAUSE_SEC)
         return None
 
-    def _us_request(self, stack: float) -> int:
+    def _us_request(self, stack: float, *, hunting: bool = False) -> int:
         """Rolls for the next ``$us N``: Mudae's cap and the preset's, but no
         more than the session cap still allows or the time left can spend."""
         request = self._config.us_batch(stack)
         if self._us_stop.stop_after_rolls_enabled:
             left = int(self._us_stop.stop_after_rolls) - self._us_rolls_done
             request = min(request, max(1, left))
-        if request > US_BASE_REQUEST:
+        if hunting:
+            seconds = seconds_until_rolls_reset_estimate(self._state.rolls_reset_at)
+            if seconds is not None:
+                request = min(request, max(1, int(seconds // _HUNT_SEC_PER_ROLL)))
+        elif request > US_BASE_REQUEST:
             seconds = seconds_until_rolls_reset_estimate(self._state.rolls_reset_at)
             fits = int((seconds or 0) // _US_SEC_PER_ROLL)
             request = min(request, max(US_BASE_REQUEST, fits))
@@ -3773,6 +3804,7 @@ class RollCycleEngine:
         *,
         us_roll: bool = True,
         respect_us_stop: bool = True,
+        cut_at_reset: bool = False,
     ) -> tuple[int, bool, str | None]:
         """Roll ``count`` times. Returns ``(rolls_done, claimed_any, halt)``.
 
@@ -3781,6 +3813,8 @@ class RollCycleEngine:
         but mass rolling continues so the whole ``$us`` pool is used unless a
         user stop limit triggers. Reset-imminent leftover rolls pass
         ``respect_us_stop=False`` so a power pause cannot sit through the wipe.
+        ``cut_at_reset`` (the farm's hunt) stops just short of the rolls reset
+        and sets ``_batch_cut_at_reset``: the new hour starts from ``$tu``.
         """
         claimed_any = False
         done = 0
@@ -3792,6 +3826,15 @@ class RollCycleEngine:
             if self._stop.is_set():
                 break
             await self._run_priority_pause()
+            if cut_at_reset:
+                left = seconds_until_rolls_reset_estimate(self._state.rolls_reset_at)
+                if left is not None and left <= _RESET_CUT_SEC:
+                    self._batch_cut_at_reset = True
+                    self._log(
+                        f"$forcedivorce: rolls reset is due — stopping the {self._config.prefix}us "
+                        f"batch after {done} roll(s)"
+                    )
+                    break
             outcome = await self._perform_roll(
                 cmd,
                 start_index + done + 1,
